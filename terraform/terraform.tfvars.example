@@ -1,0 +1,26 @@
+subscription_id       = "00000000-0000-0000-0000-000000000000"
+tenant_id             = "00000000-0000-0000-0000-000000000000"
+resource_group_name   = "rg-vm-disruption-prod"
+location              = "eastus2"
+name_prefix           = "vmdisruption"
+service_bus_namespace = "replace-with-unique-vm-events-name"
+storage_account_name  = "replacewithuniquename"
+operations_email      = "azure-operations@example.com"
+
+# Identity > System assigned > Object (principal) ID on each pilot VM.
+vm_sender_principal_ids = [
+  # "11111111-1111-1111-1111-111111111111"
+]
+
+# First deploy disabled. Authorize Outlook, then change to true and apply again.
+enable_workflow = false
+
+# Optional. Create the secret separately in an existing RBAC-enabled Key Vault.
+# The password itself must NOT be placed in this file or Terraform state.
+# servicenow = {
+#   instance_url            = "https://yourinstance.service-now.com"
+#   username                = "azure.notification.integration"
+#   password_secret_uri     = "https://yourvault.vault.azure.net/secrets/servicenow-password"
+#   key_vault_id            = "/subscriptions/.../resourceGroups/.../providers/Microsoft.KeyVault/vaults/yourvault"
+#   assignment_group_sys_id = "0123456789abcdef0123456789abcdef"
+# }

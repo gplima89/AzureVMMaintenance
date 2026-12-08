@@ -1,0 +1,16 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+terraform/backend.hcl
+crash.log
+crash.*.log
+*.log
+*.log.1
+*.lock
+*.probe
+*.tmp
+**/AzureVmDisruptionCollector/
+# Keep .terraform.lock.hcl: it pins the reviewed provider checksums.

@@ -1,0 +1,338 @@
+{
+  "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "$connections": { "type": "Object", "defaultValue": {} }
+  },
+  "triggers": {
+    "Poll_queue": {
+      "type": "Recurrence",
+      "recurrence": { "frequency": "Minute", "interval": ${interval} },
+      "runtimeConfiguration": { "concurrency": { "runs": 1 } }
+    }
+  },
+  "actions": {
+    "Initialize": {
+      "type": "InitializeVariable",
+      "inputs": {
+        "variables": [
+          { "name": "Done", "type": "boolean", "value": false },
+          { "name": "HasFailed", "type": "boolean", "value": false },
+          { "name": "EmailSent", "type": "boolean", "value": false },
+          { "name": "ServiceNowSent", "type": "boolean", "value": false }
+        ]
+      },
+      "runAfter": {}
+    },
+    "Drain_queue": {
+      "type": "Until",
+      "expression": "@equals(variables('Done'), true)",
+      "limit": { "count": 100, "timeout": "PT10M" },
+      "operationOptions": "FailWhenLimitsReached",
+      "runAfter": { "Initialize": [ "Succeeded" ] },
+      "actions": {
+        "Iteration": {
+          "type": "Scope",
+          "runAfter": {},
+          "actions": {
+            "Receive": {
+              "type": "Http",
+              "inputs": {
+                "uri": "${queue_url}/messages/head?timeout=1",
+                "method": "POST",
+                "authentication": {
+                  "type": "ManagedServiceIdentity",
+                  "identity": "${identity_id}",
+                  "audience": "https://servicebus.azure.net/"
+                },
+                "retryPolicy": { "type": "none" }
+              },
+              "runAfter": {}
+            },
+            "No_message": {
+              "type": "If",
+              "expression": "@equals(outputs('Receive')?['statusCode'], 204)",
+              "runAfter": { "Receive": [ "Succeeded" ] },
+              "actions": {
+                "Queue_empty": {
+                  "type": "SetVariable",
+                  "inputs": { "name": "Done", "value": true },
+                  "runAfter": {}
+                }
+              },
+              "else": {
+                "actions": {
+                  "Validate_lock": {
+                    "type": "ParseJson",
+                    "inputs": {
+                      "content": {
+                        "status": "@outputs('Receive')?['statusCode']",
+                        "location": "@coalesce(outputs('Receive')?['headers']?['Location'], outputs('Receive')?['headers']?['location'])"
+                      },
+                      "schema": {
+                        "type": "object",
+                        "required": [ "status", "location" ],
+                        "properties": {
+                          "status": { "type": "integer", "enum": [ 201 ] },
+                          "location": { "type": "string", "pattern": ${jsonencode(format("^%s/messages/", replace(queue_url, ".", "\\.")))} }
+                        }
+                      }
+                    },
+                    "runAfter": {}
+                  },
+                  "Parse_notification": {
+                    "type": "ParseJson",
+                    "inputs": {
+                      "content": "@body('Receive')",
+                      "schema": {
+                        "type": "object",
+                        "required": [ "schemaVersion", "notificationId", "eventId", "eventType", "eventStatus", "vmResourceId", "vmName", "observedUtc", "source", "isTest" ],
+                        "properties": {
+                          "schemaVersion": { "type": "integer", "enum": [ 1, 2 ] },
+                          "notificationId": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+                          "eventId": { "type": "string", "minLength": 1 },
+                          "eventType": { "type": "string", "minLength": 1 },
+                          "eventStatus": { "type": "string", "enum": [ "Scheduled", "Started" ] },
+                          "vmResourceId": { "type": "string", "minLength": 1 },
+                          "vmName": { "type": "string", "minLength": 1 },
+                          "earliestImpactUtc": { "type": [ "string", "null" ] },
+                          "description": { "type": [ "string", "null" ] },
+                          "eventSource": { "type": [ "string", "null" ] },
+                          "durationInSeconds": { "type": [ "integer", "null" ], "minimum": -1 },
+                          "observedUtc": { "type": "string", "minLength": 1 },
+                          "source": { "type": "string", "enum": [ "AzureScheduledEvents" ] },
+                          "isTest": { "type": "boolean" }
+                        },
+                        "oneOf": [
+                          { "properties": { "schemaVersion": { "enum": [ 1 ] } } },
+                          {
+                            "properties": { "schemaVersion": { "enum": [ 2 ] } },
+                            "required": [ "description", "eventSource", "durationInSeconds" ]
+                          }
+                        ]
+                      }
+                    },
+                    "runAfter": { "Validate_lock": [ "Succeeded" ] }
+                  },
+                  "Read_checkpoint": {
+                    "type": "Http",
+                    "inputs": {
+                      "uri": "@concat('${ledger_url}(PartitionKey=''v1'',RowKey=''', body('Parse_notification')['notificationId'], ''')')",
+                      "method": "GET",
+                      "headers": {
+                        "Accept": "application/json;odata=nometadata",
+                        "x-ms-version": "2019-02-02",
+                        "x-ms-date": "@utcNow('R')"
+                      },
+                      "authentication": {
+                        "type": "ManagedServiceIdentity",
+                        "identity": "${identity_id}",
+                        "audience": "https://storage.azure.com/"
+                      },
+                      "retryPolicy": { "type": "none" }
+                    },
+                    "runAfter": { "Parse_notification": [ "Succeeded" ] }
+                  },
+                  "Check_ledger_response": {
+                    "type": "ParseJson",
+                    "inputs": {
+                      "content": { "status": "@outputs('Read_checkpoint')?['statusCode']" },
+                      "schema": {
+                        "type": "object",
+                        "required": [ "status" ],
+                        "properties": { "status": { "type": "integer", "enum": [ 200, 404 ] } }
+                      }
+                    },
+                    "runAfter": { "Read_checkpoint": [ "Succeeded", "Failed", "TimedOut" ] }
+                  },
+                  "Restore_email_checkpoint": {
+                    "type": "SetVariable",
+                    "inputs": {
+                      "name": "EmailSent",
+                      "value": "@if(equals(outputs('Read_checkpoint')?['statusCode'], 200), coalesce(body('Read_checkpoint')?['EmailSent'], false), false)"
+                    },
+                    "runAfter": { "Check_ledger_response": [ "Succeeded" ] }
+                  },
+                  "Restore_ticket_checkpoint": {
+                    "type": "SetVariable",
+                    "inputs": {
+                      "name": "ServiceNowSent",
+                      "value": "@if(equals(outputs('Read_checkpoint')?['statusCode'], 200), coalesce(body('Read_checkpoint')?['ServiceNowSent'], false), false)"
+                    },
+                    "runAfter": { "Restore_email_checkpoint": [ "Succeeded" ] }
+                  },
+                  "Send_email_if_needed": {
+                    "type": "If",
+                    "expression": "@equals(variables('EmailSent'), false)",
+                    "runAfter": { "Renew_before_email": [ "Succeeded" ] },
+                    "actions": {
+                      "Email": {
+                        "type": "ApiConnection",
+                        "inputs": {
+                          "host": { "connection": { "name": "@parameters('$connections')['office365']['connectionId']" } },
+                          "method": "post",
+                          "path": "/v2/Mail",
+                          "body": {
+                            "To": ${operations_email_json},
+                            "Subject": "@concat(if(body('Parse_notification')['isTest'], '[TEST] ', ''), '[Azure VM] ', body('Parse_notification')['eventType'], ' / ', body('Parse_notification')['eventStatus'], ' - ', body('Parse_notification')['vmName'])",
+                            "Body": "@concat('<p>Azure VM disruption notification. Inspect EventStatus and the current time; this warning may already be late. No maintenance was approved by this collector.</p><p>Event details (UTC timestamps):</p><pre>', replace(replace(replace(string(body('Parse_notification')), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '</pre>')",
+                            "Importance": "Normal"
+                          },
+                          "retryPolicy": { "type": "none" }
+                        },
+                        "runAfter": {}
+                      },
+                      "Mark_email": {
+                        "type": "SetVariable",
+                        "inputs": { "name": "EmailSent", "value": true },
+                        "runAfter": { "Renew_after_email": [ "Succeeded" ] }
+                      },
+                      "Renew_after_email": {
+                        "type": "Http",
+                        "inputs": {
+                          "uri": "@body('Validate_lock')['location']",
+                          "method": "POST",
+                          "authentication": {
+                            "type": "ManagedServiceIdentity",
+                            "identity": "${identity_id}",
+                            "audience": "https://servicebus.azure.net/"
+                          },
+                          "retryPolicy": { "type": "none" }
+                        },
+                        "runAfter": { "Email": [ "Succeeded" ] }
+                      },
+                      "Save_email_checkpoint": {
+                        "type": "Http",
+                        "inputs": {
+                          "uri": "@concat('${ledger_url}(PartitionKey=''v1'',RowKey=''', body('Parse_notification')['notificationId'], ''')')",
+                          "method": "PUT",
+                          "headers": {
+                            "Content-Type": "application/json",
+                            "Accept": "application/json;odata=nometadata",
+                            "x-ms-version": "2019-02-02",
+                            "x-ms-date": "@utcNow('R')"
+                          },
+                          "body": {
+                            "PartitionKey": "v1",
+                            "RowKey": "@body('Parse_notification')['notificationId']",
+                            "EmailSent": true,
+                            "ServiceNowSent": "@variables('ServiceNowSent')",
+                            "UpdatedUtc": "@utcNow()"
+                          },
+                          "authentication": {
+                            "type": "ManagedServiceIdentity",
+                            "identity": "${identity_id}",
+                            "audience": "https://storage.azure.com/"
+                          },
+                          "retryPolicy": { "type": "none" }
+                        },
+                        "runAfter": { "Mark_email": [ "Succeeded" ] }
+                      }
+                    },
+                    "else": { "actions": {} }
+                  },
+                  "Renew_before_email": {
+                    "type": "Http",
+                    "inputs": {
+                      "uri": "@body('Validate_lock')['location']",
+                      "method": "POST",
+                      "authentication": {
+                        "type": "ManagedServiceIdentity",
+                        "identity": "${identity_id}",
+                        "audience": "https://servicebus.azure.net/"
+                      },
+                      "retryPolicy": { "type": "none" }
+                    },
+                    "runAfter": { "Restore_ticket_checkpoint": [ "Succeeded" ] }
+                  },
+                  "Renew_lock": {
+                    "type": "Http",
+                    "inputs": {
+                      "uri": "@body('Validate_lock')['location']",
+                      "method": "POST",
+                      "authentication": {
+                        "type": "ManagedServiceIdentity",
+                        "identity": "${identity_id}",
+                        "audience": "https://servicebus.azure.net/"
+                      },
+                      "retryPolicy": { "type": "none" }
+                    },
+                    "runAfter": { "Send_email_if_needed": [ "Succeeded" ] }
+                  },
+                  "ServiceNow_if_enabled": {
+                    "type": "If",
+                    "expression": "@and(equals(${servicenow_enabled}, true), equals(variables('ServiceNowSent'), false))",
+                    "actions": ${servicenow_actions},
+                    "else": { "actions": {} },
+                    "runAfter": { "Renew_lock": [ "Succeeded" ] }
+                  },
+                  "Complete_message": {
+                    "type": "Http",
+                    "inputs": {
+                      "uri": "@body('Validate_lock')['location']",
+                      "method": "DELETE",
+                      "authentication": {
+                        "type": "ManagedServiceIdentity",
+                        "identity": "${identity_id}",
+                        "audience": "https://servicebus.azure.net/"
+                      },
+                      "retryPolicy": { "type": "none" }
+                    },
+                    "runAfter": { "Renew_before_complete": [ "Succeeded" ] }
+                  },
+                  "Renew_before_complete": {
+                    "type": "Http",
+                    "inputs": {
+                      "uri": "@body('Validate_lock')['location']",
+                      "method": "POST",
+                      "authentication": {
+                        "type": "ManagedServiceIdentity",
+                        "identity": "${identity_id}",
+                        "audience": "https://servicebus.azure.net/"
+                      },
+                      "retryPolicy": { "type": "none" }
+                    },
+                    "runAfter": { "ServiceNow_if_enabled": [ "Succeeded" ] }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "Stop_on_error": {
+          "type": "Scope",
+          "runAfter": { "Iteration": [ "Failed", "TimedOut" ] },
+          "actions": {
+            "Mark_failure": {
+              "type": "SetVariable",
+              "inputs": { "name": "HasFailed", "value": true },
+              "runAfter": {}
+            },
+            "Stop_batch": {
+              "type": "SetVariable",
+              "inputs": { "name": "Done", "value": true },
+              "runAfter": { "Mark_failure": [ "Succeeded" ] }
+            }
+          }
+        }
+      }
+    },
+    "Report_failure": {
+      "type": "If",
+      "expression": "@equals(variables('HasFailed'), true)",
+      "runAfter": { "Drain_queue": [ "Succeeded" ] },
+      "actions": {
+        "Fail_run": {
+          "type": "Terminate",
+          "inputs": {
+            "runStatus": "Failed",
+            "runError": { "code": "NotificationFailed", "message": "A message was not completed. Inspect the failed action; Service Bus will make the message available after lock expiry, up to max delivery count." }
+          },
+          "runAfter": {}
+        }
+      },
+      "else": { "actions": {} }
+    }
+  },
+  "outputs": {}
+}

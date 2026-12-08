@@ -1,0 +1,176 @@
+{
+  "Find_existing_incident": {
+    "type": "Http",
+    "inputs": {
+      "uri": "@concat('${instance_url}/api/now/table/incident?sysparm_limit=1&sysparm_fields=sys_id&sysparm_query=correlation_id%3D', body('Parse_notification')['notificationId'])",
+      "method": "GET",
+      "headers": { "Accept": "application/json" },
+      "authentication": {
+        "type": "Basic",
+        "username": ${username_json},
+        "password": "@body('Get_ServiceNow_password')['value']"
+      },
+      "retryPolicy": { "type": "none" }
+    },
+    "runtimeConfiguration": { "secureData": { "properties": [ "inputs", "outputs" ] } },
+    "runAfter": { "Renew_after_secret": [ "Succeeded" ] }
+  },
+  "Get_ServiceNow_password": {
+    "type": "Http",
+    "inputs": {
+      "uri": "${password_secret_uri}?api-version=7.4",
+      "method": "GET",
+      "authentication": {
+        "type": "ManagedServiceIdentity",
+        "identity": "${identity_id}",
+        "audience": "https://vault.azure.net"
+      },
+      "retryPolicy": { "type": "none" }
+    },
+    "runtimeConfiguration": { "secureData": { "properties": [ "inputs", "outputs" ] } },
+    "runAfter": {}
+  },
+  "Renew_after_secret": {
+    "type": "Http",
+    "inputs": {
+      "uri": "@body('Validate_lock')['location']",
+      "method": "POST",
+      "authentication": {
+        "type": "ManagedServiceIdentity",
+        "identity": "${identity_id}",
+        "audience": "https://servicebus.azure.net/"
+      },
+      "retryPolicy": { "type": "none" }
+    },
+    "runAfter": { "Get_ServiceNow_password": [ "Succeeded" ] }
+  },
+  "Validate_incident_lookup": {
+    "type": "ParseJson",
+    "inputs": {
+      "content": "@body('Find_existing_incident')",
+      "schema": {
+        "type": "object",
+        "required": [ "result" ],
+        "properties": {
+          "result": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [ "sys_id" ],
+              "properties": { "sys_id": { "type": "string", "pattern": "^[a-fA-F0-9]{32}$" } }
+            }
+          }
+        }
+      }
+    },
+    "runAfter": { "Find_existing_incident": [ "Succeeded" ] }
+  },
+  "Create_only_if_missing": {
+    "type": "If",
+    "expression": "@equals(length(body('Validate_incident_lookup')['result']), 0)",
+    "actions": {
+      "Create_incident": {
+        "type": "Http",
+        "inputs": {
+          "uri": "${instance_url}/api/now/table/incident",
+          "method": "POST",
+          "headers": { "Content-Type": "application/json", "Accept": "application/json" },
+          "authentication": {
+            "type": "Basic",
+            "username": ${username_json},
+            "password": "@body('Get_ServiceNow_password')['value']"
+          },
+          "body": {
+            "short_description": "@concat(if(body('Parse_notification')['isTest'], '[TEST] ', ''), 'Azure VM ', body('Parse_notification')['eventType'], ' / ', body('Parse_notification')['eventStatus'], ': ', body('Parse_notification')['vmName'])",
+            "description": "@string(body('Parse_notification'))",
+            "correlation_id": "@body('Parse_notification')['notificationId']",
+            "assignment_group": ${assignment_group_json}
+          },
+          "retryPolicy": { "type": "none" }
+        },
+        "runtimeConfiguration": { "secureData": { "properties": [ "inputs", "outputs" ] } },
+        "runAfter": {}
+      },
+      "Validate_created_incident": {
+        "type": "ParseJson",
+        "inputs": {
+          "content": "@body('Create_incident')",
+          "schema": {
+            "type": "object",
+            "required": [ "result" ],
+            "properties": {
+              "result": {
+                "type": "object",
+                "required": [ "sys_id" ],
+                "properties": { "sys_id": { "type": "string", "pattern": "^[a-fA-F0-9]{32}$" } }
+              }
+            }
+          }
+        },
+        "runAfter": { "Create_incident": [ "Succeeded" ] }
+      }
+    },
+    "else": { "actions": {} },
+    "runAfter": { "Renew_before_create": [ "Succeeded" ] }
+  },
+  "Renew_before_create": {
+    "type": "Http",
+    "inputs": {
+      "uri": "@body('Validate_lock')['location']",
+      "method": "POST",
+      "authentication": {
+        "type": "ManagedServiceIdentity",
+        "identity": "${identity_id}",
+        "audience": "https://servicebus.azure.net/"
+      },
+      "retryPolicy": { "type": "none" }
+    },
+    "runAfter": { "Validate_incident_lookup": [ "Succeeded" ] }
+  },
+  "Renew_after_ticket": {
+    "type": "Http",
+    "inputs": {
+      "uri": "@body('Validate_lock')['location']",
+      "method": "POST",
+      "authentication": {
+        "type": "ManagedServiceIdentity",
+        "identity": "${identity_id}",
+        "audience": "https://servicebus.azure.net/"
+      },
+      "retryPolicy": { "type": "none" }
+    },
+    "runAfter": { "Create_only_if_missing": [ "Succeeded" ] }
+  },
+  "Mark_ticket": {
+    "type": "SetVariable",
+    "inputs": { "name": "ServiceNowSent", "value": true },
+    "runAfter": { "Renew_after_ticket": [ "Succeeded" ] }
+  },
+  "Save_ticket_checkpoint": {
+    "type": "Http",
+    "inputs": {
+      "uri": "@concat('${ledger_url}(PartitionKey=''v1'',RowKey=''', body('Parse_notification')['notificationId'], ''')')",
+      "method": "PUT",
+      "headers": {
+        "Content-Type": "application/json",
+        "Accept": "application/json;odata=nometadata",
+        "x-ms-version": "2019-02-02",
+        "x-ms-date": "@utcNow('R')"
+      },
+      "body": {
+        "PartitionKey": "v1",
+        "RowKey": "@body('Parse_notification')['notificationId']",
+        "EmailSent": "@variables('EmailSent')",
+        "ServiceNowSent": true,
+        "UpdatedUtc": "@utcNow()"
+      },
+      "authentication": {
+        "type": "ManagedServiceIdentity",
+        "identity": "${identity_id}",
+        "audience": "https://storage.azure.com/"
+      },
+      "retryPolicy": { "type": "none" }
+    },
+    "runAfter": { "Mark_ticket": [ "Succeeded" ] }
+  }
+}

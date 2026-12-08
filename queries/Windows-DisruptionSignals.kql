@@ -1,0 +1,8 @@
+// Requires a Windows-event DCR that sends these System events to the Event table.
+// These are diagnostic signals, not guaranteed advance warnings.
+Event
+| where TimeGenerated > ago(1h)
+| where EventLog == "System"
+| where EventID in (41, 1074, 6006, 6008)
+| project TimeGenerated, Computer, _ResourceId, EventID, Source, RenderedDescription
+| order by TimeGenerated desc

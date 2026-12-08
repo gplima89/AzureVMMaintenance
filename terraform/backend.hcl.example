@@ -1,0 +1,7 @@
+# Use only after creating a separate, access-controlled Terraform state account.
+# Also enable the commented backend block in versions.tf.
+resource_group_name  = "rg-terraform-state"
+storage_account_name = "replacewithstateaccount"
+container_name       = "tfstate"
+key                  = "vm-disruptions-prod.tfstate"
+use_azuread_auth     = true
