@@ -57,13 +57,29 @@
             "items": {
               "type": "object",
               "required": [ "sys_id" ],
-              "properties": { "sys_id": { "type": "string", "pattern": "^[a-fA-F0-9]{32}$" } }
+              "properties": { "sys_id": { "type": "string", "minLength": 32, "maxLength": 32 } }
             }
           }
         }
       }
     },
     "runAfter": { "Find_existing_incident": [ "Succeeded" ] }
+  },
+  "Validate_lookup_id": {
+    "type": "If",
+    "expression": "@greater(length(body('Validate_incident_lookup')['result']), 0)",
+    "actions": {
+      "Validate_existing_id": {
+        "type": "ParseJson",
+        "inputs": {
+          "content": { "valid": ${lookup_id_condition_json} },
+          "schema": ${condition_schema_json}
+        },
+        "runAfter": {}
+      }
+    },
+    "else": { "actions": {} },
+    "runAfter": { "Validate_incident_lookup": [ "Succeeded" ] }
   },
   "Create_only_if_missing": {
     "type": "If",
@@ -102,12 +118,20 @@
               "result": {
                 "type": "object",
                 "required": [ "sys_id" ],
-                "properties": { "sys_id": { "type": "string", "pattern": "^[a-fA-F0-9]{32}$" } }
+                "properties": { "sys_id": { "type": "string", "minLength": 32, "maxLength": 32 } }
               }
             }
           }
         },
         "runAfter": { "Create_incident": [ "Succeeded" ] }
+      },
+      "Validate_created_id": {
+        "type": "ParseJson",
+        "inputs": {
+          "content": { "valid": ${created_id_condition_json} },
+          "schema": ${condition_schema_json}
+        },
+        "runAfter": { "Validate_created_incident": [ "Succeeded" ] }
       }
     },
     "else": { "actions": {} },
@@ -125,7 +149,7 @@
       },
       "retryPolicy": { "type": "none" }
     },
-    "runAfter": { "Validate_incident_lookup": [ "Succeeded" ] }
+    "runAfter": { "Validate_lookup_id": [ "Succeeded" ] }
   },
   "Renew_after_ticket": {
     "type": "Http",
@@ -145,7 +169,7 @@
     "type": "SetVariable",
     "inputs": { "name": "ServiceNowSent", "value": true },
     "runAfter": { "Renew_after_ticket": [ "Succeeded" ] }
-  },
+  }%{ if enable_checkpoints },
   "Save_ticket_checkpoint": {
     "type": "Http",
     "inputs": {
@@ -173,4 +197,5 @@
     },
     "runAfter": { "Mark_ticket": [ "Succeeded" ] }
   }
+%{ endif }
 }

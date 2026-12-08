@@ -2,9 +2,11 @@
 *.tfstate
 *.tfstate.*
 *.tfplan
+*.tfplan.*
 *.tfvars
 *.tfvars.json
-terraform/backend.hcl
+*.tfbackend
+backend*.hcl
 crash.log
 crash.*.log
 *.log

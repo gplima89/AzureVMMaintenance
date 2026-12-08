@@ -26,7 +26,7 @@ Each Windows VM
                      v                   v
               Microsoft 365 email   ServiceNow incident (optional)
                      \                   /
-                      Table Storage checkpoints
+                      Table Storage checkpoints (optional; enabled by default)
 
 Central subscription Service Health alert -> operations email directly
 Queue/workflow health alerts               -> operations email directly
@@ -182,7 +182,7 @@ This selected low-cost design uses authenticated **public endpoints**:
 | Component | Required access |
 |---|---|
 | VM | Local HTTP `169.254.169.254` for metadata/identity, bypassing proxies; HTTPS 443 to `<namespace>.servicebus.windows.net`. |
-| Logic App | HTTPS to Service Bus, Table Storage, Microsoft 365 connector infrastructure; optionally Key Vault and ServiceNow. |
+| Logic App | HTTPS to Service Bus, Microsoft 365 connector infrastructure, Table Storage when checkpoints are enabled; optionally Key Vault and ServiceNow. |
 | Workstation | Azure management/identity endpoints and Terraform/provider download endpoints. |
 
 There is **no inbound listener on the VM**, and no VNet, subnet, peering or private
@@ -289,6 +289,12 @@ attributes. `.gitignore` is not an access-control boundary.
 
 The project does not create or populate a remote state backend automatically.
 Keep local backend settings, state, saved plans and tfvars out of source control.
+Only placeholder examples belong in the repository. Keep real tenant,
+subscription, identity, recipient and resource details in private deployment
+settings outside this working copy when possible. Backend settings (`*.tfbackend`
+and `backend*.hcl`), state, plans and real tfvars are ignored by Git; these
+exclusions do not remove a file that has already been committed. Inspect staged
+files before pushing, and never force-add private deployment settings.
 
 ### C. Configure settings
 
@@ -307,7 +313,8 @@ Replace every placeholder:
 | `location` | Region such as `eastus2`, with the required connector/services available. |
 | `name_prefix` | Short lowercase prefix, for example `vmnotice`. |
 | `service_bus_namespace` | Globally unique 6-50 character namespace name. |
-| `storage_account_name` | Globally unique 3-24 lowercase alphanumeric name. |
+| `storage_account_name` | Globally unique 3-24 lowercase alphanumeric name; required when checkpoints are enabled, otherwise may be `null`. |
+| `enable_checkpoints` | Default **true**. Set false to omit checkpoint storage and its access grant; retries may resend emails/tickets. |
 | `operations_email` | One operations mailbox or distribution-group email address. |
 | `vm_sender_principal_ids` | Pilot VM principal GUIDs. Default `[]` grants no VM access. |
 | `sender_group_principal_id` | Optional existing Entra security-group object GUID for fleet access; default `null`. |
@@ -322,6 +329,35 @@ Replace every placeholder:
 Resource names must meet Azure naming rules and organizational policy. Region,
 quota, provider registration and globally unique name availability are checked
 by Azure during deployment, not proven by offline tests.
+
+#### Pilot without checkpoint storage
+
+If duplicate notifications are acceptable, use:
+
+```hcl
+enable_checkpoints   = false
+storage_account_name = null
+```
+
+This keeps Service Bus Standard and Logic Apps Consumption, but creates **no
+checkpoint storage account, table or storage access grant**. The workflow makes
+no checkpoint-storage calls. A message is still removed from the queue only
+after all enabled notification channels succeed. Service Bus duplicate-send
+detection and the VM's local spool remain enabled; they do not prevent repeated
+emails when a received message is retried or replayed. A ticket failure can cause
+an already successful email to be sent again.
+
+This setting is independent of Terraform's backend. For an approved pilot you
+can also keep Terraform state locally, outside synchronized folders, with
+restricted access and a protected backup. This mode avoids the checkpoint
+Storage networking dependency; it does not bypass policies on Service Bus,
+Logic Apps or other resources.
+
+For an existing deployment, **turning checkpoints off plans deletion of the
+checkpoint account/table and its role grant**. Export required history and obtain
+approval before applying. Leave the default enabled to preserve existing
+behavior; resource-address migration blocks preserve the existing checkpoint
+resources when upgrading with checkpoints still enabled.
 
 ### D. Initialize, validate and preview
 
@@ -581,8 +617,12 @@ creation once completed. Re-enabling does not backfill old messages.
   the controlled retry path. After ten delivery attempts, Service Bus dead-letters
   the message. Connector outages can exhaust those attempts quickly: alert on
   failures and investigate, rather than assuming a seven-day retry schedule.
-- A small Table Storage ledger records successful email/ticket channels. A
-  ServiceNow outage should not repeatedly resend an email already checkpointed.
+- With `enable_checkpoints = true` (default), a small Table Storage ledger records
+  successful email/ticket channels. A ServiceNow outage should not repeatedly
+  resend an email already checkpointed.
+- With checkpoints disabled, delivery flags reset for each received message.
+  Retries/replays can resend successful emails or tickets; the ServiceNow
+  correlation lookup remains, but does not guarantee uniqueness.
 - The workflow is intentionally sequential per queue. Do not enable multiple
   concurrent receivers or parallel runs against the same queue without redesigning
   checkpoint coordination.
@@ -658,8 +698,9 @@ VM senders have no receive permission.
 Fix the root cause first. Do not purge the dead-letter queue to hide errors.
 Replay is deliberately an operator-controlled procedure, not automatic:
 
-- Preserve the JSON notification ID so the checkpoint ledger still recognizes
-  completed channels.
+- Preserve the JSON notification ID so an enabled checkpoint ledger still
+  recognizes completed channels and ServiceNow can look up the same correlation.
+  Without checkpoints, replay can resend emails already delivered.
 - Service Bus may discard a replay with the same broker `MessageId` inside the
   duplicate-detection window. An approved replay tool can use a **new broker
   MessageId** while preserving the original JSON `notificationId`.
@@ -668,15 +709,15 @@ Replay is deliberately an operator-controlled procedure, not automatic:
   that these are delayed notices.
 - Never expose queue credentials or grant send/receive permissions to all users.
 
-The checkpoint table has no automatic TTL cleanup. Keep entries beyond your
-longest pending-message/replay horizon, with at least a 30-day starting retention
+When enabled, the checkpoint table has no automatic TTL cleanup. Keep entries
+beyond your longest pending-message/replay horizon, with at least a 30-day starting retention
 policy; extend it if older replays are allowed. Use an approved scheduled
 maintenance job to delete only eligible completed records by `UpdatedUtc`.
 Do not delete checkpoints for messages that may still be retried/replayed.
 Unbounded retention adds cost; premature deletion increases duplicates.
 
-This baseline uses LRS checkpoint storage and one region. It does not configure
-cross-region message replication, disaster-recovery failover or zone-redundant
+This baseline uses LRS storage when checkpoints are enabled, and one region.
+It does not configure cross-region message replication, disaster-recovery failover or zone-redundant
 hosting. For this non-mission-critical use case, document accepted loss/downtime
 risk and recovery ownership rather than implying unavailable guarantees.
 
@@ -702,7 +743,7 @@ However, a maintenance wave can generate a large burst:
   future extension; **this version sends one notification per VM/event/status**.
 
 Costs include Service Bus Standard base/operations, Logic Apps triggers/actions,
-empty polls, Table storage/transactions, metric alerts, optional Key Vault calls,
+empty polls, optional Table storage/transactions, metric alerts, optional Key Vault calls,
 network egress and third-party licensing. Microsoft 365/ServiceNow licenses are
 not included. Storage checkpoints add a small additional service to reduce
 duplicate downstream actions.
@@ -713,7 +754,9 @@ Savings:
   Agent is provisioned.
 - No default per-poll Log Analytics ingestion.
 - Only one central queue poller per shard, not one Logic App per VM.
-- Email is checkpointed before an optional failing ticket call is retried.
+- With checkpoints enabled, email is checkpointed before an optional failing
+  ticket call is retried. Disabling checkpoints saves storage transactions but
+  can increase duplicate notifications and downstream action costs.
 - Start with email only and add ServiceNow after acceptance.
 - Increase central poll interval only if the resulting delay is acceptable.
 - Use Azure budgets and Cost Analysis; no exact monthly estimate is supplied
@@ -781,9 +824,11 @@ notification delivery path.
 | Corrupt spool file | Preserve a copy securely, investigate filesystem/disk health, restore a valid record if available. Corruption deliberately stops dispatch rather than silently dropping a warning. |
 | High memory/CPU | Check local record count, stuck processes and spool limits; spread central shards. Do not scan the whole fleet from each VM. |
 | Table Storage 403 | Check table-scoped Data Contributor grant and propagation; check storage policies/network access. |
+| Workflow `ActionSchemaNotSupported` mentioning `pattern` | Deploy the current workflow templates. Parse JSON does not accept regex schema keywords in this runtime; explicit boolean guards validate the queue lock URL and hexadecimal IDs instead. Updating the workflow does not require reinstalling VM collectors. |
+| Successful run, but Email shows Skipped | The final queue-draining iteration may find an empty queue. Inspect the Email action's individual loop repetitions and match the parsed notification ID; a successful empty poll alone does not prove email delivery. |
 | Table GET 404 | First lookup for a new notification is expected; workflow accepts only 200/404. Other errors fail processing. |
 | Outlook connection invalid | Authorize in portal; check mailbox license, consent, Conditional Access and connector health. |
-| Email sent but message retried | Inspect the checkpoint write and optional ServiceNow action. A send/checkpoint failure window can still cause duplicates. |
+| Email sent but message retried | With checkpoints disabled, redelivery can resend email by design. Otherwise inspect the checkpoint write and optional ServiceNow action; a send/checkpoint failure window can still cause duplicates. |
 | ServiceNow 401/403 or empty lookup despite existing case | Check secret/account, instance URL, table/field ACLs and domain separation. ACL-hidden rows can prevent duplicate detection. |
 | ServiceNow creation fails | Check required custom fields, assignment-group sys_id and instance integration policy. Test before production. |
 | Key Vault 403 | Verify RBAC authorization mode, correct vault grant, secret URI, and permitted public access from the workflow. |
@@ -809,6 +854,18 @@ The Terraform test file declares a **mock provider**. Its simulated `apply` runs
 do not authenticate to Azure or create real resources. `terraform init` downloads
 the declared provider. `terraform validate` checks Terraform/provider schema, not
 live ARM workflow expression validity, connector authorization or data-plane RBAC.
+
+The mocked scenarios cover email-only and ServiceNow configurations, each with
+checkpoints enabled and disabled. They also check the supported validation
+guards and ensure storage-free workflows contain no checkpoint-storage calls.
+
+A live single-VM pilot was verified on Windows Server 2025 with PowerShell
+7.6.11 LTS, Service Bus Standard and Logic Apps Consumption, using email only,
+local Terraform state and checkpoints disabled. The same synthetic notification
+was traced from the VM spool through queue acceptance, successful email and
+message completion actions, and confirmed mailbox receipt. This does **not**
+validate live ServiceNow/checkpoint integration, arbitrary tenant policies,
+all supported Windows releases, fleet throughput or disaster recovery.
 
 Collector tests use fixtures: no Azure tenant connection, VM changes, Windows
 task installation or real emails occur. They cover empty/malformed IMDS results,

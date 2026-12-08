@@ -48,11 +48,18 @@ variable "service_bus_namespace" {
 
 variable "storage_account_name" {
   type        = string
-  description = "Globally unique storage account for notification checkpoints."
+  description = "Globally unique checkpoint storage name. Required when enable_checkpoints is true; may be null when false."
+  default     = null
   validation {
-    condition     = can(regex("^[a-z0-9]{3,24}$", var.storage_account_name))
+    condition     = var.storage_account_name == null ? true : can(regex("^[a-z0-9]{3,24}$", var.storage_account_name))
     error_message = "Use 3-24 lowercase letters and digits."
   }
+}
+
+variable "enable_checkpoints" {
+  type        = bool
+  description = "Persist successful email/ticket channels in Table Storage. False creates no checkpoint storage or grant; retries may resend notifications."
+  default     = true
 }
 
 variable "queue_name" {

@@ -29,5 +29,5 @@ output "workflow_identity_principal_id" {
 
 output "checkpoint_table_url" {
   value       = local.ledger_url
-  description = "Contains per-notification email/ticket checkpoints; not a public anonymous endpoint."
+  description = "Per-notification checkpoint table URL, or null when checkpoints are disabled; not an anonymous endpoint."
 }

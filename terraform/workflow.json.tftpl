@@ -74,11 +74,19 @@
                         "required": [ "status", "location" ],
                         "properties": {
                           "status": { "type": "integer", "enum": [ 201 ] },
-                          "location": { "type": "string", "pattern": ${jsonencode(format("^%s/messages/", replace(queue_url, ".", "\\.")))} }
+                          "location": { "type": "string", "minLength": 1 }
                         }
                       }
                     },
                     "runAfter": {}
+                  },
+                  "Validate_lock_location": {
+                    "type": "ParseJson",
+                    "inputs": {
+                      "content": { "valid": "@startsWith(body('Validate_lock')['location'], '${queue_url}/messages/')" },
+                      "schema": ${condition_schema_json}
+                    },
+                    "runAfter": { "Validate_lock": [ "Succeeded" ] }
                   },
                   "Parse_notification": {
                     "type": "ParseJson",
@@ -89,7 +97,7 @@
                         "required": [ "schemaVersion", "notificationId", "eventId", "eventType", "eventStatus", "vmResourceId", "vmName", "observedUtc", "source", "isTest" ],
                         "properties": {
                           "schemaVersion": { "type": "integer", "enum": [ 1, 2 ] },
-                          "notificationId": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+                          "notificationId": { "type": "string", "minLength": 64, "maxLength": 64 },
                           "eventId": { "type": "string", "minLength": 1 },
                           "eventType": { "type": "string", "minLength": 1 },
                           "eventStatus": { "type": "string", "enum": [ "Scheduled", "Started" ] },
@@ -112,8 +120,17 @@
                         ]
                       }
                     },
-                    "runAfter": { "Validate_lock": [ "Succeeded" ] }
+                    "runAfter": { "Validate_lock_location": [ "Succeeded" ] }
                   },
+                  "Validate_notification_id": {
+                    "type": "ParseJson",
+                    "inputs": {
+                      "content": { "valid": ${notification_id_condition_json} },
+                      "schema": ${condition_schema_json}
+                    },
+                    "runAfter": { "Parse_notification": [ "Succeeded" ] }
+                  },
+%{ if enable_checkpoints }
                   "Read_checkpoint": {
                     "type": "Http",
                     "inputs": {
@@ -131,7 +148,7 @@
                       },
                       "retryPolicy": { "type": "none" }
                     },
-                    "runAfter": { "Parse_notification": [ "Succeeded" ] }
+                    "runAfter": { "Validate_notification_id": [ "Succeeded" ] }
                   },
                   "Check_ledger_response": {
                     "type": "ParseJson",
@@ -145,19 +162,28 @@
                     },
                     "runAfter": { "Read_checkpoint": [ "Succeeded", "Failed", "TimedOut" ] }
                   },
+%{ endif }
                   "Restore_email_checkpoint": {
                     "type": "SetVariable",
                     "inputs": {
                       "name": "EmailSent",
+%{ if enable_checkpoints }
                       "value": "@if(equals(outputs('Read_checkpoint')?['statusCode'], 200), coalesce(body('Read_checkpoint')?['EmailSent'], false), false)"
+%{ else }
+                      "value": false
+%{ endif }
                     },
-                    "runAfter": { "Check_ledger_response": [ "Succeeded" ] }
+                    "runAfter": { "${enable_checkpoints ? "Check_ledger_response" : "Validate_notification_id"}": [ "Succeeded" ] }
                   },
                   "Restore_ticket_checkpoint": {
                     "type": "SetVariable",
                     "inputs": {
                       "name": "ServiceNowSent",
+%{ if enable_checkpoints }
                       "value": "@if(equals(outputs('Read_checkpoint')?['statusCode'], 200), coalesce(body('Read_checkpoint')?['ServiceNowSent'], false), false)"
+%{ else }
+                      "value": false
+%{ endif }
                     },
                     "runAfter": { "Restore_email_checkpoint": [ "Succeeded" ] }
                   },
@@ -200,7 +226,7 @@
                           "retryPolicy": { "type": "none" }
                         },
                         "runAfter": { "Email": [ "Succeeded" ] }
-                      },
+                      }%{ if enable_checkpoints },
                       "Save_email_checkpoint": {
                         "type": "Http",
                         "inputs": {
@@ -228,6 +254,7 @@
                         },
                         "runAfter": { "Mark_email": [ "Succeeded" ] }
                       }
+%{ endif }
                     },
                     "else": { "actions": {} }
                   },

@@ -7,6 +7,10 @@ service_bus_namespace = "replace-with-unique-vm-events-name"
 storage_account_name  = "replacewithuniquename"
 operations_email      = "azure-operations@example.com"
 
+# For storage-free mode, set false and change storage_account_name ABOVE to null.
+# Retries may send duplicate emails/tickets. Do not define the same setting twice.
+enable_checkpoints = true
+
 # Identity > System assigned > Object (principal) ID on each pilot VM.
 vm_sender_principal_ids = [
   # "11111111-1111-1111-1111-111111111111"

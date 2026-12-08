@@ -1,23 +1,50 @@
 locals {
   queue_url   = "https://${var.service_bus_namespace}.servicebus.windows.net/${var.queue_name}"
-  ledger_url  = "https://${var.storage_account_name}.table.core.windows.net/notificationcheckpoints"
+  ledger_url  = var.enable_checkpoints ? "https://${var.storage_account_name}.table.core.windows.net/notificationcheckpoints" : null
   workflow_id = "${azurerm_resource_group.main.id}/providers/Microsoft.Logic/workflows/${var.name_prefix}-notify"
+  condition_schema = {
+    type       = "object"
+    required   = ["valid"]
+    properties = { valid = { type = "boolean", enum = [true] } }
+  }
+  hex_checks = {
+    notification_id = { value = "body('Parse_notification')['notificationId']", length = 64, ignore_case = false }
+    lookup_id       = { value = "first(body('Validate_incident_lookup')['result'])['sys_id']", length = 32, ignore_case = true }
+    created_id      = { value = "body('Validate_created_incident')['result']['sys_id']", length = 32, ignore_case = true }
+  }
+  # Parse JSON rejects regex patterns. Strip allowed digits to validate hex IDs.
+  hex_conditions = {
+    for name, check in local.hex_checks : name => format(
+      "@and(equals(length(%s), %d), equals(%s%s%s, ''))",
+      check.value, check.length,
+      join("", [for digit in split("", "0123456789abcdef") : "replace("]),
+      check.ignore_case ? "toLower(${check.value})" : check.value,
+      join("", [for digit in split("", "0123456789abcdef") : ", '${digit}', '')"])
+    )
+  }
   sn_actions = jsondecode(var.servicenow == null ? "{}" : templatefile("${path.module}/servicenow-actions.json.tftpl", {
-    instance_url          = var.servicenow.instance_url
-    username_json         = jsonencode(var.servicenow.username)
-    password_secret_uri   = var.servicenow.password_secret_uri
-    assignment_group_json = jsonencode(var.servicenow.assignment_group_sys_id)
-    identity_id           = azurerm_user_assigned_identity.workflow.id
-    ledger_url            = local.ledger_url
+    instance_url              = var.servicenow.instance_url
+    username_json             = jsonencode(var.servicenow.username)
+    password_secret_uri       = var.servicenow.password_secret_uri
+    assignment_group_json     = jsonencode(var.servicenow.assignment_group_sys_id)
+    identity_id               = azurerm_user_assigned_identity.workflow.id
+    ledger_url                = local.ledger_url
+    enable_checkpoints        = var.enable_checkpoints
+    condition_schema_json     = jsonencode(local.condition_schema)
+    lookup_id_condition_json  = jsonencode(local.hex_conditions.lookup_id)
+    created_id_condition_json = jsonencode(local.hex_conditions.created_id)
   }))
   workflow_definition = jsondecode(templatefile("${path.module}/workflow.json.tftpl", {
-    queue_url             = local.queue_url
-    ledger_url            = local.ledger_url
-    identity_id           = azurerm_user_assigned_identity.workflow.id
-    operations_email_json = jsonencode(var.operations_email)
-    interval              = var.poll_interval_minutes
-    servicenow_enabled    = var.servicenow != null
-    servicenow_actions    = jsonencode(local.sn_actions)
+    queue_url                      = local.queue_url
+    ledger_url                     = local.ledger_url
+    enable_checkpoints             = var.enable_checkpoints
+    condition_schema_json          = jsonencode(local.condition_schema)
+    notification_id_condition_json = jsonencode(local.hex_conditions.notification_id)
+    identity_id                    = azurerm_user_assigned_identity.workflow.id
+    operations_email_json          = jsonencode(var.operations_email)
+    interval                       = var.poll_interval_minutes
+    servicenow_enabled             = var.servicenow != null
+    servicenow_actions             = jsonencode(local.sn_actions)
   }))
 }
 
@@ -81,7 +108,23 @@ resource "azurerm_role_assignment" "receiver" {
   skip_service_principal_aad_check = true
 }
 
+moved {
+  from = azurerm_storage_account.ledger
+  to   = azurerm_storage_account.ledger[0]
+}
+
+moved {
+  from = azurerm_storage_table.checkpoints
+  to   = azurerm_storage_table.checkpoints[0]
+}
+
+moved {
+  from = azurerm_role_assignment.ledger
+  to   = azurerm_role_assignment.ledger[0]
+}
+
 resource "azurerm_storage_account" "ledger" {
+  count                           = var.enable_checkpoints ? 1 : 0
   name                            = var.storage_account_name
   resource_group_name             = azurerm_resource_group.main.name
   location                        = azurerm_resource_group.main.location
@@ -93,15 +136,24 @@ resource "azurerm_storage_account" "ledger" {
   allow_nested_items_to_be_public = false
   public_network_access_enabled   = true
   tags                            = var.tags
+
+  lifecycle {
+    precondition {
+      condition     = var.storage_account_name != null
+      error_message = "Set storage_account_name when enable_checkpoints is true."
+    }
+  }
 }
 
 resource "azurerm_storage_table" "checkpoints" {
+  count              = var.enable_checkpoints ? 1 : 0
   name               = "notificationcheckpoints"
-  storage_account_id = azurerm_storage_account.ledger.id
+  storage_account_id = azurerm_storage_account.ledger[0].id
 }
 
 resource "azurerm_role_assignment" "ledger" {
-  scope                            = "${azurerm_storage_account.ledger.id}/tableServices/default/tables/${azurerm_storage_table.checkpoints.name}"
+  count                            = var.enable_checkpoints ? 1 : 0
+  scope                            = "${azurerm_storage_account.ledger[0].id}/tableServices/default/tables/${azurerm_storage_table.checkpoints[0].name}"
   role_definition_name             = "Storage Table Data Contributor"
   principal_id                     = azurerm_user_assigned_identity.workflow.principal_id
   skip_service_principal_aad_check = true
