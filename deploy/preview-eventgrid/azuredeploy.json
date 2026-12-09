@@ -1,0 +1,755 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "metadata": {
+    "description": "PREVIEW, not for production. Agentless VM disruption emails from Azure Scheduled Events delivered by Event Grid (preview feature). Hand-authored; see docs/11-Preview-EventGrid.md."
+  },
+  "parameters": {
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]",
+      "metadata": {
+        "description": "Azure region for the Service Bus namespace, Logic App and connection. Defaults to the selected resource group's region. The Event Grid system topic is always global."
+      }
+    },
+    "namePrefix": {
+      "type": "string",
+      "defaultValue": "vmdpreview",
+      "minLength": 3,
+      "maxLength": 20,
+      "metadata": {
+        "description": "Short prefix for resource names: 3-20 lowercase letters, digits or hyphens, starting with a letter."
+      }
+    },
+    "operationsEmail": {
+      "type": "string",
+      "minLength": 6,
+      "metadata": {
+        "description": "REQUIRED. One mailbox or distribution-group address that receives the PREVIEW VM disruption emails and infrastructure alerts."
+      }
+    },
+    "notifyEventStatuses": {
+      "type": "array",
+      "defaultValue": [ "Scheduled", "Started", "Completed" ],
+      "allowedValues": [ "Scheduled", "Started", "Completed", "Canceled", "Advisory" ],
+      "metadata": {
+        "description": "Scheduled Event statuses that send an email. Each status change of one event is a separate email."
+      }
+    },
+    "existingSystemTopicName": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Leave empty to create the Event Grid system topic. Azure allows only ONE Microsoft.ResourceNotifications.MaintenanceResources system topic per subscription; if one already exists, enter its name. It must have a system-assigned managed identity."
+      }
+    },
+    "existingSystemTopicResourceGroup": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Resource group of the existing system topic. Leave empty when it is in the selected resource group or when a new topic is created."
+      }
+    },
+    "enableWorkflow": {
+      "type": "bool",
+      "defaultValue": false,
+      "metadata": {
+        "description": "Leave false for the first deployment. Authorize the Outlook connection, then select Enable on the Logic App. When redeploying later, set this to match the Logic App's current state."
+      }
+    },
+    "enableAlerts": {
+      "type": "bool",
+      "defaultValue": true,
+      "metadata": {
+        "description": "Create Azure Monitor alerts for Event Grid delivery failures, dropped events, dead-lettered messages and failed Logic App runs."
+      }
+    },
+    "pollIntervalMinutes": {
+      "type": "int",
+      "defaultValue": 1,
+      "minValue": 1,
+      "maxValue": 15,
+      "metadata": {
+        "description": "Advanced. How often the Logic App checks the queue, in minutes (1-15). Higher values reduce cost but delay warnings."
+      }
+    },
+    "tags": {
+      "type": "object",
+      "defaultValue": {},
+      "metadata": {
+        "description": "Additional tags. Every resource always gets solution=vm-disruption-preview."
+      }
+    }
+  },
+  "variables": {
+    "tags": "[union(parameters('tags'), createObject('solution', 'vm-disruption-preview'))]",
+    "serviceBusNamespaceName": "[format('{0}-{1}', toLower(parameters('namePrefix')), uniqueString(resourceGroup().id))]",
+    "queueName": "scheduled-events",
+    "identityName": "[format('{0}-workflow', parameters('namePrefix'))]",
+    "connectionName": "[format('{0}-outlook', parameters('namePrefix'))]",
+    "workflowName": "[format('{0}-notify', parameters('namePrefix'))]",
+    "actionGroupName": "[format('{0}-operations', parameters('namePrefix'))]",
+    "eventSubscriptionName": "[format('{0}-to-queue', parameters('namePrefix'))]",
+    "eventSubscriptionDeploymentName": "[format('{0}-event-subscription', parameters('namePrefix'))]",
+    "createSystemTopic": "[empty(parameters('existingSystemTopicName'))]",
+    "systemTopicName": "[if(variables('createSystemTopic'), format('{0}-scheduled-events', parameters('namePrefix')), parameters('existingSystemTopicName'))]",
+    "systemTopicResourceGroup": "[if(empty(parameters('existingSystemTopicResourceGroup')), resourceGroup().name, parameters('existingSystemTopicResourceGroup'))]",
+    "systemTopicId": "[resourceId(variables('systemTopicResourceGroup'), 'Microsoft.EventGrid/systemTopics', variables('systemTopicName'))]",
+    "scheduledEventType": "Microsoft.ResourceNotifications.MaintenanceResources.ScheduledEventEmitted",
+    "queueResourceId": "[resourceId('Microsoft.ServiceBus/namespaces/queues', variables('serviceBusNamespaceName'), variables('queueName'))]",
+    "queueUrl": "[format('https://{0}.servicebus.windows.net/{1}', variables('serviceBusNamespaceName'), variables('queueName'))]",
+    "workflowIdentityId": "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('identityName'))]",
+    "workflowResourceId": "[resourceId('Microsoft.Logic/workflows', variables('workflowName'))]",
+    "actionGroupId": "[resourceId('Microsoft.Insights/actionGroups', variables('actionGroupName'))]",
+    "office365ApiId": "[subscriptionResourceId('Microsoft.Web/locations/managedApis', parameters('location'), 'office365')]",
+    "serviceBusDataSenderRoleId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39')]",
+    "serviceBusDataReceiverRoleId": "[subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0')]",
+    "topicSenderAssignmentName": "[guid(variables('queueResourceId'), variables('systemTopicId'), variables('serviceBusDataSenderRoleId'))]",
+    "workflowReceiverAssignmentName": "[guid(variables('queueResourceId'), variables('workflowIdentityId'), variables('serviceBusDataReceiverRoleId'))]"
+  },
+  "resources": [
+    {
+      "type": "Microsoft.ManagedIdentity/userAssignedIdentities",
+      "apiVersion": "2023-01-31",
+      "name": "[variables('identityName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]"
+    },
+    {
+      "type": "Microsoft.ServiceBus/namespaces",
+      "apiVersion": "2024-01-01",
+      "name": "[variables('serviceBusNamespaceName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "sku": { "name": "Standard", "tier": "Standard" },
+      "properties": {
+        "minimumTlsVersion": "1.2",
+        "disableLocalAuth": true,
+        "publicNetworkAccess": "Enabled"
+      }
+    },
+    {
+      "type": "Microsoft.ServiceBus/namespaces/queues",
+      "apiVersion": "2024-01-01",
+      "name": "[format('{0}/{1}', variables('serviceBusNamespaceName'), variables('queueName'))]",
+      "dependsOn": [
+        "[resourceId('Microsoft.ServiceBus/namespaces', variables('serviceBusNamespaceName'))]"
+      ],
+      "properties": {
+        "lockDuration": "PT5M",
+        "maxSizeInMegabytes": 1024,
+        "requiresDuplicateDetection": true,
+        "duplicateDetectionHistoryTimeWindow": "P1D",
+        "defaultMessageTimeToLive": "P7D",
+        "deadLetteringOnMessageExpiration": true,
+        "maxDeliveryCount": 10,
+        "enablePartitioning": false
+      }
+    },
+    {
+      "condition": "[variables('createSystemTopic')]",
+      "type": "Microsoft.EventGrid/systemTopics",
+      "apiVersion": "2025-02-15",
+      "name": "[variables('systemTopicName')]",
+      "location": "global",
+      "tags": "[variables('tags')]",
+      "identity": { "type": "SystemAssigned" },
+      "properties": {
+        "source": "[subscription().id]",
+        "topicType": "Microsoft.ResourceNotifications.MaintenanceResources"
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[format('Microsoft.ServiceBus/namespaces/{0}/queues/{1}', variables('serviceBusNamespaceName'), variables('queueName'))]",
+      "name": "[variables('topicSenderAssignmentName')]",
+      "dependsOn": [
+        "[variables('queueResourceId')]",
+        "[resourceId('Microsoft.EventGrid/systemTopics', variables('systemTopicName'))]"
+      ],
+      "properties": {
+        "description": "Event Grid system topic delivers Scheduled Events to the queue (PREVIEW).",
+        "roleDefinitionId": "[variables('serviceBusDataSenderRoleId')]",
+        "principalId": "[reference(variables('systemTopicId'), '2025-02-15', 'Full').identity.principalId]",
+        "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "type": "Microsoft.Resources/deployments",
+      "apiVersion": "2025-04-01",
+      "name": "[variables('eventSubscriptionDeploymentName')]",
+      "resourceGroup": "[variables('systemTopicResourceGroup')]",
+      "dependsOn": [
+        "[extensionResourceId(variables('queueResourceId'), 'Microsoft.Authorization/roleAssignments', variables('topicSenderAssignmentName'))]"
+      ],
+      "properties": {
+        "mode": "Incremental",
+        "template": {
+          "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+          "contentVersion": "1.0.0.0",
+          "resources": [
+            {
+              "type": "Microsoft.EventGrid/systemTopics/eventSubscriptions",
+              "apiVersion": "2025-02-15",
+              "name": "[format('{0}/{1}', variables('systemTopicName'), variables('eventSubscriptionName'))]",
+              "properties": {
+                "eventDeliverySchema": "EventGridSchema",
+                "deliveryWithResourceIdentity": {
+                  "identity": { "type": "SystemAssigned" },
+                  "destination": {
+                    "endpointType": "ServiceBusQueue",
+                    "properties": { "resourceId": "[variables('queueResourceId')]" }
+                  }
+                },
+                "filter": {
+                  "includedEventTypes": [ "[variables('scheduledEventType')]" ],
+                  "enableAdvancedFilteringOnArrays": true,
+                  "advancedFilters": [
+                    {
+                      "operatorType": "StringIn",
+                      "key": "data.resourceInfo.properties.EventStatus",
+                      "values": "[parameters('notifyEventStatuses')]"
+                    }
+                  ]
+                },
+                "retryPolicy": {
+                  "maxDeliveryAttempts": 30,
+                  "eventTimeToLiveInMinutes": 1440
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "Microsoft.Authorization/roleAssignments",
+      "apiVersion": "2022-04-01",
+      "scope": "[format('Microsoft.ServiceBus/namespaces/{0}/queues/{1}', variables('serviceBusNamespaceName'), variables('queueName'))]",
+      "name": "[variables('workflowReceiverAssignmentName')]",
+      "dependsOn": [
+        "[variables('queueResourceId')]",
+        "[variables('workflowIdentityId')]"
+      ],
+      "properties": {
+        "description": "Logic App receives and completes queue messages (PREVIEW).",
+        "roleDefinitionId": "[variables('serviceBusDataReceiverRoleId')]",
+        "principalId": "[reference(variables('workflowIdentityId'), '2023-01-31').principalId]",
+        "principalType": "ServicePrincipal"
+      }
+    },
+    {
+      "type": "Microsoft.Web/connections",
+      "apiVersion": "2016-06-01",
+      "name": "[variables('connectionName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "properties": {
+        "displayName": "VM disruption PREVIEW email",
+        "api": { "id": "[variables('office365ApiId')]" }
+      }
+    },
+    {
+      "type": "Microsoft.Logic/workflows",
+      "apiVersion": "2019-05-01",
+      "name": "[variables('workflowName')]",
+      "location": "[parameters('location')]",
+      "tags": "[variables('tags')]",
+      "dependsOn": [
+        "[variables('workflowIdentityId')]",
+        "[resourceId('Microsoft.Web/connections', variables('connectionName'))]",
+        "[extensionResourceId(variables('queueResourceId'), 'Microsoft.Authorization/roleAssignments', variables('workflowReceiverAssignmentName'))]"
+      ],
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": { "[variables('workflowIdentityId')]": {} }
+      },
+      "properties": {
+        "state": "[if(parameters('enableWorkflow'), 'Enabled', 'Disabled')]",
+        "parameters": {
+          "$connections": {
+            "value": {
+              "office365": {
+                "id": "[variables('office365ApiId')]",
+                "connectionId": "[resourceId('Microsoft.Web/connections', variables('connectionName'))]",
+                "connectionName": "[variables('connectionName')]"
+              }
+            }
+          },
+          "queueUrl": { "value": "[variables('queueUrl')]" },
+          "operationsEmail": { "value": "[parameters('operationsEmail')]" }
+        },
+        "definition": {
+          "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "$connections": { "type": "Object", "defaultValue": {} },
+            "queueUrl": { "type": "String" },
+            "operationsEmail": { "type": "String" }
+          },
+          "triggers": {
+            "Poll_queue": {
+              "type": "Recurrence",
+              "recurrence": { "frequency": "Minute", "interval": "[parameters('pollIntervalMinutes')]" },
+              "runtimeConfiguration": { "concurrency": { "runs": 1 } }
+            }
+          },
+          "actions": {
+            "Initialize": {
+              "type": "InitializeVariable",
+              "inputs": {
+                "variables": [
+                  { "name": "Done", "type": "boolean", "value": false },
+                  { "name": "HasFailed", "type": "boolean", "value": false }
+                ]
+              },
+              "runAfter": {}
+            },
+            "Drain_queue": {
+              "type": "Until",
+              "expression": "@equals(variables('Done'), true)",
+              "limit": { "count": 100, "timeout": "PT10M" },
+              "operationOptions": "FailWhenLimitsReached",
+              "runAfter": { "Initialize": [ "Succeeded" ] },
+              "actions": {
+                "Iteration": {
+                  "type": "Scope",
+                  "runAfter": {},
+                  "actions": {
+                    "Receive": {
+                      "type": "Http",
+                      "inputs": {
+                        "uri": "@{parameters('queueUrl')}/messages/head?timeout=1",
+                        "method": "POST",
+                        "authentication": {
+                          "type": "ManagedServiceIdentity",
+                          "identity": "[variables('workflowIdentityId')]",
+                          "audience": "https://servicebus.azure.net/"
+                        },
+                        "retryPolicy": { "type": "none" }
+                      },
+                      "runAfter": {}
+                    },
+                    "No_message": {
+                      "type": "If",
+                      "expression": "@equals(outputs('Receive')?['statusCode'], 204)",
+                      "runAfter": { "Receive": [ "Succeeded" ] },
+                      "actions": {
+                        "Queue_empty": {
+                          "type": "SetVariable",
+                          "inputs": { "name": "Done", "value": true },
+                          "runAfter": {}
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "Validate_lock": {
+                            "type": "ParseJson",
+                            "inputs": {
+                              "content": {
+                                "status": "@outputs('Receive')?['statusCode']",
+                                "location": "@coalesce(outputs('Receive')?['headers']?['Location'], outputs('Receive')?['headers']?['location'])"
+                              },
+                              "schema": {
+                                "type": "object",
+                                "required": [ "status", "location" ],
+                                "properties": {
+                                  "status": { "type": "integer", "enum": [ 201 ] },
+                                  "location": { "type": "string", "minLength": 1 }
+                                }
+                              }
+                            },
+                            "runAfter": {}
+                          },
+                          "Validate_lock_location": {
+                            "type": "ParseJson",
+                            "inputs": {
+                              "content": { "valid": "@startsWith(body('Validate_lock')['location'], concat(parameters('queueUrl'), '/messages/'))" },
+                              "schema": {
+                                "type": "object",
+                                "required": [ "valid" ],
+                                "properties": { "valid": { "type": "boolean", "enum": [ true ] } }
+                              }
+                            },
+                            "runAfter": { "Validate_lock": [ "Succeeded" ] }
+                          },
+                          "Parse_event": {
+                            "type": "ParseJson",
+                            "inputs": {
+                              "content": "@json(string(body('Receive')))",
+                              "schema": {
+                                "type": "object",
+                                "required": [ "id", "eventType", "subject", "eventTime", "data" ],
+                                "properties": {
+                                  "id": { "type": "string", "minLength": 1 },
+                                  "eventType": { "type": "string", "enum": [ "Microsoft.ResourceNotifications.MaintenanceResources.ScheduledEventEmitted" ] },
+                                  "subject": { "type": "string", "minLength": 1 },
+                                  "eventTime": { "type": "string", "minLength": 1 },
+                                  "data": {
+                                    "type": "object",
+                                    "required": [ "resourceInfo" ],
+                                    "properties": {
+                                      "resourceInfo": {
+                                        "type": "object",
+                                        "required": [ "id", "name", "properties" ],
+                                        "properties": {
+                                          "id": { "type": "string", "minLength": 1 },
+                                          "name": { "type": "string", "minLength": 1 },
+                                          "location": { "type": [ "string", "null" ] },
+                                          "properties": {
+                                            "type": "object",
+                                            "required": [ "EventId", "EventType", "EventStatus", "Resources" ],
+                                            "properties": {
+                                              "EventId": { "type": "string", "minLength": 1 },
+                                              "EventType": { "type": "string", "minLength": 1 },
+                                              "EventStatus": { "type": "string", "enum": [ "Scheduled", "Started", "Completed", "Canceled", "Advisory" ] },
+                                              "EventSource": { "type": [ "string", "null" ] },
+                                              "NotBefore": { "type": [ "string", "null" ] },
+                                              "Description": { "type": [ "string", "null" ] },
+                                              "DurationInSeconds": { "type": [ "integer", "null" ] },
+                                              "ResourceType": { "type": [ "string", "null" ] },
+                                              "Resources": {
+                                                "type": "array",
+                                                "minItems": 1,
+                                                "items": { "type": "string", "minLength": 1 }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "runAfter": { "Validate_lock_location": [ "Succeeded" ] }
+                          },
+                          "Event": {
+                            "type": "Compose",
+                            "inputs": "@body('Parse_event')['data']['resourceInfo']",
+                            "runAfter": { "Parse_event": [ "Succeeded" ] }
+                          },
+                          "Validate_event_id": {
+                            "type": "ParseJson",
+                            "inputs": {
+                              "content": {
+                                "valid": "@and(startsWith(toLower(outputs('Event')['id']), '/subscriptions/'), contains(toLower(outputs('Event')['id']), '/providers/microsoft.compute/'), contains(toLower(outputs('Event')['id']), '/providers/microsoft.maintenance/scheduledevents/'), equals(toLower(outputs('Event')['name']), toLower(outputs('Event')['properties']['EventId'])), endsWith(toLower(outputs('Event')['id']), concat('/', toLower(outputs('Event')['properties']['EventId']))))"
+                              },
+                              "schema": {
+                                "type": "object",
+                                "required": [ "valid" ],
+                                "properties": { "valid": { "type": "boolean", "enum": [ true ] } }
+                              }
+                            },
+                            "runAfter": { "Event": [ "Succeeded" ] }
+                          },
+                          "Parent_id": {
+                            "type": "Compose",
+                            "inputs": "@substring(outputs('Event')['id'], 0, indexOf(toLower(outputs('Event')['id']), '/providers/microsoft.maintenance/'))",
+                            "runAfter": { "Validate_event_id": [ "Succeeded" ] }
+                          },
+                          "Vm_ids_from_names": {
+                            "type": "Select",
+                            "inputs": {
+                              "from": "@outputs('Event')['properties']['Resources']",
+                              "select": "@concat('/subscriptions/', split(outputs('Parent_id'), '/')[2], '/resourceGroups/', split(outputs('Parent_id'), '/')[4], '/providers/Microsoft.Compute/virtualMachines/', item())"
+                            },
+                            "runAfter": { "Parent_id": [ "Succeeded" ] }
+                          },
+                          "Vm_ids": {
+                            "type": "Compose",
+                            "inputs": "@if(contains(toLower(outputs('Parent_id')), '/providers/microsoft.compute/virtualmachines/'), createArray(outputs('Parent_id')), body('Vm_ids_from_names'))",
+                            "runAfter": { "Vm_ids_from_names": [ "Succeeded" ] }
+                          },
+                          "Summary": {
+                            "type": "Compose",
+                            "inputs": "@concat('Virtual machine(s): ', join(outputs('Vm_ids'), concat(decodeUriComponent('%0A'), '                    ')), decodeUriComponent('%0A'), 'Event type:         ', outputs('Event')['properties']['EventType'], decodeUriComponent('%0A'), 'Event status:       ', outputs('Event')['properties']['EventStatus'], decodeUriComponent('%0A'), 'Not before (GMT):   ', if(empty(coalesce(outputs('Event')['properties']?['NotBefore'], '')), '(none: the event has started or finished)', outputs('Event')['properties']['NotBefore']), decodeUriComponent('%0A'), 'Initiated by:       ', coalesce(outputs('Event')['properties']?['EventSource'], '(not provided)'), decodeUriComponent('%0A'), 'Description:        ', coalesce(outputs('Event')['properties']?['Description'], '(not provided)'), decodeUriComponent('%0A'), 'Scheduled event ID: ', outputs('Event')['properties']['EventId'], decodeUriComponent('%0A'), 'Event time (UTC):   ', body('Parse_event')['eventTime'], decodeUriComponent('%0A'), 'Event Grid ID:      ', body('Parse_event')['id'])",
+                            "runAfter": { "Vm_ids": [ "Succeeded" ] }
+                          },
+                          "Renew_before_email": {
+                            "type": "Http",
+                            "inputs": {
+                              "uri": "@body('Validate_lock')['location']",
+                              "method": "POST",
+                              "authentication": {
+                                "type": "ManagedServiceIdentity",
+                                "identity": "[variables('workflowIdentityId')]",
+                                "audience": "https://servicebus.azure.net/"
+                              },
+                              "retryPolicy": { "type": "none" }
+                            },
+                            "runAfter": { "Summary": [ "Succeeded" ] }
+                          },
+                          "Email": {
+                            "type": "ApiConnection",
+                            "inputs": {
+                              "host": { "connection": { "name": "@parameters('$connections')['office365']['connectionId']" } },
+                              "method": "post",
+                              "path": "/v2/Mail",
+                              "body": {
+                                "To": "@parameters('operationsEmail')",
+                                "Subject": "@concat('[PREVIEW][Azure VM] ', outputs('Event')['properties']['EventType'], ' / ', outputs('Event')['properties']['EventStatus'], ' - ', join(take(outputs('Event')['properties']['Resources'], 3), ', '), if(greater(length(outputs('Event')['properties']['Resources']), 3), concat(' +', string(sub(length(outputs('Event')['properties']['Resources']), 3)), ' more'), ''))",
+                                "Body": "@concat('<p><b>PREVIEW notification.</b> Azure announced a Scheduled Event through Event Grid (preview feature, not for production). Check the status and the current time: this warning may already be late. Nothing was approved by this solution.</p><pre>', replace(replace(replace(outputs('Summary'), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '</pre><p>Full event (Event Grid schema):</p><pre>', replace(replace(replace(string(body('Parse_event')), '&', '&amp;'), '<', '&lt;'), '>', '&gt;'), '</pre>')",
+                                "Importance": "Normal"
+                              },
+                              "retryPolicy": { "type": "none" }
+                            },
+                            "runAfter": { "Renew_before_email": [ "Succeeded" ] }
+                          },
+                          "Complete_message": {
+                            "type": "Http",
+                            "inputs": {
+                              "uri": "@body('Validate_lock')['location']",
+                              "method": "DELETE",
+                              "authentication": {
+                                "type": "ManagedServiceIdentity",
+                                "identity": "[variables('workflowIdentityId')]",
+                                "audience": "https://servicebus.azure.net/"
+                              },
+                              "retryPolicy": { "type": "none" }
+                            },
+                            "runAfter": { "Email": [ "Succeeded" ] }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "Stop_on_error": {
+                  "type": "Scope",
+                  "runAfter": { "Iteration": [ "Failed", "TimedOut" ] },
+                  "actions": {
+                    "Mark_failure": {
+                      "type": "SetVariable",
+                      "inputs": { "name": "HasFailed", "value": true },
+                      "runAfter": {}
+                    },
+                    "Stop_batch": {
+                      "type": "SetVariable",
+                      "inputs": { "name": "Done", "value": true },
+                      "runAfter": { "Mark_failure": [ "Succeeded" ] }
+                    }
+                  }
+                }
+              }
+            },
+            "Report_failure": {
+              "type": "If",
+              "expression": "@equals(variables('HasFailed'), true)",
+              "runAfter": { "Drain_queue": [ "Succeeded" ] },
+              "actions": {
+                "Fail_run": {
+                  "type": "Terminate",
+                  "inputs": {
+                    "runStatus": "Failed",
+                    "runError": { "code": "NotificationFailed", "message": "A message was not completed. Inspect the failed action. Service Bus makes the message available again after the lock expires and dead-letters it after 10 deliveries." }
+                  },
+                  "runAfter": {}
+                }
+              },
+              "else": { "actions": {} }
+            }
+          },
+          "outputs": {}
+        }
+      }
+    },
+    {
+      "condition": "[parameters('enableAlerts')]",
+      "type": "Microsoft.Insights/actionGroups",
+      "apiVersion": "2023-01-01",
+      "name": "[variables('actionGroupName')]",
+      "location": "Global",
+      "tags": "[variables('tags')]",
+      "properties": {
+        "groupShortName": "VmPreview",
+        "enabled": true,
+        "emailReceivers": [
+          {
+            "name": "operations",
+            "emailAddress": "[parameters('operationsEmail')]",
+            "useCommonAlertSchema": true
+          }
+        ]
+      }
+    },
+    {
+      "condition": "[parameters('enableAlerts')]",
+      "type": "Microsoft.Insights/metricAlerts",
+      "apiVersion": "2018-03-01",
+      "name": "[format('{0}-eventgrid-delivery-failures', parameters('namePrefix'))]",
+      "location": "global",
+      "tags": "[variables('tags')]",
+      "dependsOn": [
+        "[variables('actionGroupId')]",
+        "[variables('eventSubscriptionDeploymentName')]"
+      ],
+      "properties": {
+        "description": "Event Grid could not deliver Scheduled Events to the queue. Check the system topic identity's Service Bus Data Sender role and the queue.",
+        "severity": 2,
+        "enabled": true,
+        "scopes": [ "[variables('systemTopicId')]" ],
+        "evaluationFrequency": "PT1M",
+        "windowSize": "PT5M",
+        "autoMitigate": true,
+        "criteria": {
+          "odata.type": "Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria",
+          "allOf": [
+            {
+              "name": "DeliveryFailures",
+              "criterionType": "StaticThresholdCriterion",
+              "metricNamespace": "Microsoft.EventGrid/systemTopics",
+              "metricName": "DeliveryAttemptFailCount",
+              "operator": "GreaterThan",
+              "threshold": 0,
+              "timeAggregation": "Total"
+            }
+          ]
+        },
+        "actions": [ { "actionGroupId": "[variables('actionGroupId')]" } ]
+      }
+    },
+    {
+      "condition": "[parameters('enableAlerts')]",
+      "type": "Microsoft.Insights/metricAlerts",
+      "apiVersion": "2018-03-01",
+      "name": "[format('{0}-eventgrid-dropped', parameters('namePrefix'))]",
+      "location": "global",
+      "tags": "[variables('tags')]",
+      "dependsOn": [
+        "[variables('actionGroupId')]",
+        "[variables('eventSubscriptionDeploymentName')]"
+      ],
+      "properties": {
+        "description": "Event Grid dropped Scheduled Events after exhausting retries. Those VM warnings were never queued.",
+        "severity": 1,
+        "enabled": true,
+        "scopes": [ "[variables('systemTopicId')]" ],
+        "evaluationFrequency": "PT1M",
+        "windowSize": "PT5M",
+        "autoMitigate": true,
+        "criteria": {
+          "odata.type": "Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria",
+          "allOf": [
+            {
+              "name": "DroppedEvents",
+              "criterionType": "StaticThresholdCriterion",
+              "metricNamespace": "Microsoft.EventGrid/systemTopics",
+              "metricName": "DroppedEventCount",
+              "operator": "GreaterThan",
+              "threshold": 0,
+              "timeAggregation": "Total"
+            }
+          ]
+        },
+        "actions": [ { "actionGroupId": "[variables('actionGroupId')]" } ]
+      }
+    },
+    {
+      "condition": "[parameters('enableAlerts')]",
+      "type": "Microsoft.Insights/metricAlerts",
+      "apiVersion": "2018-03-01",
+      "name": "[format('{0}-deadletters', parameters('namePrefix'))]",
+      "location": "global",
+      "tags": "[variables('tags')]",
+      "dependsOn": [
+        "[variables('queueResourceId')]",
+        "[variables('actionGroupId')]"
+      ],
+      "properties": {
+        "description": "Messages require investigation in the dead-letter queue. They are NOT automatically replayed.",
+        "severity": 2,
+        "enabled": true,
+        "scopes": [ "[resourceId('Microsoft.ServiceBus/namespaces', variables('serviceBusNamespaceName'))]" ],
+        "evaluationFrequency": "PT1M",
+        "windowSize": "PT5M",
+        "autoMitigate": true,
+        "criteria": {
+          "odata.type": "Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria",
+          "allOf": [
+            {
+              "name": "DeadLetters",
+              "criterionType": "StaticThresholdCriterion",
+              "metricNamespace": "Microsoft.ServiceBus/namespaces",
+              "metricName": "DeadletteredMessages",
+              "operator": "GreaterThan",
+              "threshold": 0,
+              "timeAggregation": "Average",
+              "dimensions": [
+                { "name": "EntityName", "operator": "Include", "values": [ "[variables('queueName')]" ] }
+              ]
+            }
+          ]
+        },
+        "actions": [ { "actionGroupId": "[variables('actionGroupId')]" } ]
+      }
+    },
+    {
+      "condition": "[parameters('enableAlerts')]",
+      "type": "Microsoft.Insights/metricAlerts",
+      "apiVersion": "2018-03-01",
+      "name": "[format('{0}-workflow-failures', parameters('namePrefix'))]",
+      "location": "global",
+      "tags": "[variables('tags')]",
+      "dependsOn": [
+        "[variables('workflowResourceId')]",
+        "[variables('actionGroupId')]"
+      ],
+      "properties": {
+        "description": "The PREVIEW notification Logic App failed. Messages stay in the queue and are retried.",
+        "severity": 2,
+        "enabled": true,
+        "scopes": [ "[variables('workflowResourceId')]" ],
+        "evaluationFrequency": "PT1M",
+        "windowSize": "PT5M",
+        "autoMitigate": true,
+        "criteria": {
+          "odata.type": "Microsoft.Azure.Monitor.SingleResourceMultipleMetricCriteria",
+          "allOf": [
+            {
+              "name": "RunsFailed",
+              "criterionType": "StaticThresholdCriterion",
+              "metricNamespace": "Microsoft.Logic/workflows",
+              "metricName": "RunsFailed",
+              "operator": "GreaterThan",
+              "threshold": 0,
+              "timeAggregation": "Total"
+            }
+          ]
+        },
+        "actions": [ { "actionGroupId": "[variables('actionGroupId')]" } ]
+      }
+    }
+  ],
+  "outputs": {
+    "serviceBusNamespace": {
+      "type": "string",
+      "value": "[variables('serviceBusNamespaceName')]"
+    },
+    "queueName": {
+      "type": "string",
+      "value": "[variables('queueName')]"
+    },
+    "systemTopicResourceId": {
+      "type": "string",
+      "value": "[variables('systemTopicId')]"
+    },
+    "eventSubscriptionName": {
+      "type": "string",
+      "value": "[variables('eventSubscriptionName')]"
+    },
+    "logicAppPortalUrl": {
+      "type": "string",
+      "value": "[format('https://portal.azure.com/#resource{0}/overview', variables('workflowResourceId'))]"
+    },
+    "outlookConnectionPortalUrl": {
+      "type": "string",
+      "value": "[format('https://portal.azure.com/#resource{0}/edit', resourceId('Microsoft.Web/connections', variables('connectionName')))]"
+    },
+    "nextSteps": {
+      "type": "string",
+      "value": "1) Authorize the Outlook connection (outlookConnectionPortalUrl). 2) Enable the Logic App. 3) Opt VMs in: .\\scripts\\Set-VmScheduledEventsPolicy.ps1 -ResourceGroupName <vm-resource-group>. See docs/11-Preview-EventGrid.md."
+    }
+  }
+}

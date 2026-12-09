@@ -43,6 +43,32 @@ Optional next steps: [create ServiceNow incidents](docs/05-ServiceNow.md), then
 
 Neither option creates VMs or installs software on them.
 
+## Preview option: agentless with Event Grid (not recommended for production)
+
+A separate, **preview** option sends the same emails with **nothing installed
+inside the VMs**. Azure publishes each opted-in VM's Scheduled Events to an
+Event Grid system topic, which delivers them to its own queue and Logic App.
+
+| | GA option (above, recommended) | Preview option |
+|---|---|---|
+| Inside each VM | Collector (two scheduled tasks) | Nothing; one VM property, no restart |
+| Statuses | `Scheduled`, `Started` | `Scheduled`, `Started`, `Completed` (+ optional `Canceled`) |
+| History | Per-VM spool | Azure Resource Graph, across subscriptions |
+| Support | Generally available services | **Preview**: no SLA, may change |
+
+**Why not for production:** the feature is under preview terms (no SLA,
+limited support) and Microsoft advises against production use during the
+preview. Its schema, APIs and CLI extension may change, each subscription
+needs two preview feature flags, and a missed or late delivery means a missed
+warning. Security risk is low (managed identities, no keys); just grant the
+optional `ScheduledEventContributor` role narrowly, because it can approve
+disruptive events early. Run it in parallel with the GA option on a pilot.
+
+[![Deploy to Azure (PREVIEW)](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fgplima89%2FAzureVMMaintenance%2Fmain%2Fdeploy%2Fpreview-eventgrid%2Fazuredeploy.json)
+
+**PREVIEW button.** Register the preview features first. The full steps,
+rollback and troubleshooting are in [docs/11-Preview-EventGrid.md](docs/11-Preview-EventGrid.md).
+
 ## What this solution does
 
 ```text
@@ -107,7 +133,9 @@ is copied to the VMs.
 - IMDS does not provide a complete historical archive or a guaranteed completion
   event. This implementation does not invent a `Completed` notification when an
   event disappears.
-- No preview Event Grid or Resource Graph Scheduled Events integration is used.
+- No preview Event Grid or Resource Graph Scheduled Events integration is used
+  by this GA option. A separate [preview option](docs/11-Preview-EventGrid.md)
+  uses it.
 - The Scheduled Events API is pinned to GA **2020-07-01**, not preview
   `2024-07-09`. Preview `SpotRebalanceRecommendation` / `Advisory` events are
   not delivered to email/ServiceNow. If unexpectedly returned, they generate
@@ -161,6 +189,7 @@ them. Use **either** 02 or 03, not both.
 | 08 | [Development, tests and upgrades](docs/08-Development.md) | See the repository layout, run tests, regenerate the Deploy to Azure template, or upgrade. |
 | 09 | [Troubleshooting](docs/09-Troubleshooting.md) | Fix an error, from deployment failures to missing emails. |
 | 10 | [Demo guide](docs/10-Demo.md) | Show the solution to a client: a safe test and a real Scheduled Event, step by step. |
+| 11 | [Preview option: Event Grid](docs/11-Preview-EventGrid.md) | **Preview, not for production.** Evaluate agentless notifications: deploy, opt VMs in, test, roll back. |
 
 ## References
 

@@ -17,6 +17,8 @@ For maintainers: repository layout, tests, regenerating the Deploy to Azure temp
 | [terraform/modules/workflow_definition/](../terraform/modules/workflow_definition/) | The Logic App workflow, shared by both deployment options. Creates no resources itself. |
 | [deploy/azuredeploy.json](../deploy/azuredeploy.json) | Option A: ARM template behind the Deploy to Azure button. **Generated; do not edit by hand.** |
 | [tools/Build-AzureDeployTemplate.ps1](../tools/Build-AzureDeployTemplate.ps1) | Maintainer tool that regenerates the ARM template from the shared workflow module. |
+| [deploy/preview-eventgrid/azuredeploy.json](../deploy/preview-eventgrid/azuredeploy.json) | **Preview option** ([guide](11-Preview-EventGrid.md)): hand-authored ARM template for the agentless Event Grid path. Not generated and not covered by the GA tests. |
+| [scripts/Set-VmScheduledEventsPolicy.ps1](../scripts/Set-VmScheduledEventsPolicy.ps1) | **Preview option:** opts VMs in to or out of Scheduled Events delivery to Event Grid, at scale. |
 | [tests/Test-Collector.ps1](../tests/Test-Collector.ps1) | Dependency-free offline PowerShell regression tests. |
 | [tests/Test-DeployTemplate.ps1](../tests/Test-DeployTemplate.ps1) | Offline checks that the ARM template is current, safe by default and matches Terraform. |
 | [terraform/tests/](../terraform/tests/) | Terraform tests with a mocked Azure provider. |
