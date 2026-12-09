@@ -1,13 +1,16 @@
 # Large-scale deployment guide
 
+[← Back to README](../README.md)
+
 ## 1. Start here
 
 This guide explains how to roll out the VM disruption collector to hundreds or
 thousands of Azure Windows servers without signing in to every server.
 
 It is a planning and operations guide, not an additional deployment script.
-The [README](README.md) contains the detailed setup commands, parameters and
-troubleshooting instructions. Use this guide to decide **who deploys what, which
+The [README](../README.md) and its linked guides contain the detailed setup
+commands, parameters and troubleshooting instructions. Use this guide to decide
+**who deploys what, which
 tool to use, how many servers to target at a time, and how to confirm success**.
 
 The examples are illustrative customer scenarios, not claims about actual
@@ -69,9 +72,9 @@ These are different problems and may need different teams.
 
 ### B. Prepare the central notification service
 
-Use either the [Deploy to Azure button](README.md#5a-option-a-deploy-to-azure-button-no-terraform)
-or the [Terraform instructions](README.md#5b-option-b-deploy-with-terraform) in the
-README. Both create the same central resources and workflow.
+Use either the [Deploy to Azure button](DeployToAzure.md) or the
+[Terraform instructions](DeployWithTerraform.md). Both create the same central
+resources and workflow.
 
 Before deploying widely:
 
@@ -90,9 +93,9 @@ by load, customer boundaries or operational ownership.
 
 Package these existing files together:
 
-- [Install-VmDisruptionMonitor.ps1](scripts/Install-VmDisruptionMonitor.ps1)
-- [Start-VmDisruptionMonitor.ps1](scripts/Start-VmDisruptionMonitor.ps1)
-- [VmDisruption.psm1](scripts/VmDisruption.psm1)
+- [Install-VmDisruptionMonitor.ps1](../scripts/Install-VmDisruptionMonitor.ps1)
+- [Start-VmDisruptionMonitor.ps1](../scripts/Start-VmDisruptionMonitor.ps1)
+- [VmDisruption.psm1](../scripts/VmDisruption.psm1)
 
 Use an identifiable release name, for example `VM-disruption-collector-1.1`.
 Keep an approved previous release for rollback. The scripts do not currently
@@ -377,7 +380,8 @@ collector does not currently upload a fleet inventory or a central heartbeat.
 
 ### End-to-end acceptance: verify the route to the team
 
-Use the README's synthetic notification mode to check queue acceptance,
+Use the collector's [synthetic notification mode](InstallCollector.md#check-and-send-a-safe-synthetic-test)
+to check queue acceptance,
 successful workflow processing, mailbox receipt and optional ServiceNow creation.
 No actual restart or maintenance is needed.
 
@@ -474,8 +478,8 @@ the existing startup/periodic triggers can start them again. Restore their
 enabled state deliberately when resuming.
 
 Do not delete the ProgramData spool or purge the queue to make a deployment
-dashboard look healthy. Preserve records, investigate, and follow the README's
-replay/recovery guidance.
+dashboard look healthy. Preserve records, investigate, and follow the
+[replay/recovery guidance](Operations.md#failed-messages-and-replay).
 
 ## 13. Keep ongoing effort and cost reasonable
 
@@ -496,7 +500,9 @@ Repeat that proven process in controlled parallel waves.
 
 ## References and next steps
 
-- [Project setup, parameters and troubleshooting](README.md)
+- [Project overview and documentation index](../README.md)
+- [Install the collector and PowerShell parameters](InstallCollector.md)
+- [Troubleshooting](Troubleshooting.md)
 - [Windows Custom Script Extension](https://learn.microsoft.com/azure/virtual-machines/extensions/custom-script-windows)
 - [Options for running scripts on Windows Azure VMs](https://learn.microsoft.com/azure/virtual-machines/windows/run-scripts-in-vm)
 - [Azure Automation extension-based Hybrid Runbook Workers](https://learn.microsoft.com/azure/automation/automation-hybrid-runbook-worker)

@@ -194,7 +194,7 @@ function New-VmNotification {
     }
     # Hash normalized event content, not the polling time or document counter.
     # Changing this input set changes deduplication behavior and requires the
-    # upgrade considerations documented in README.
+    # upgrade considerations documented in docs/Development.md.
     $key = $revision | ConvertTo-Json -Depth 5 -Compress
     $hash = [Convert]::ToHexString([System.Security.Cryptography.SHA256]::HashData([System.Text.Encoding]::UTF8.GetBytes($key))).ToLowerInvariant()
     [ordered]@{
