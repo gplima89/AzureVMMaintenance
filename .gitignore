@@ -15,4 +15,6 @@ crash.*.log
 *.probe
 *.tmp
 **/AzureVmDisruptionCollector/
+# Private demo helpers with real environment values. Never publish.
+DemoRun/
 # Keep .terraform.lock.hcl: it pins the reviewed provider checksums.
