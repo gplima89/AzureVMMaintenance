@@ -160,6 +160,7 @@ them. Use **either** 02 or 03, not both.
 | 07 | [Operations](docs/07-Operations.md) | Understand duplicates and retries, monitoring, replaying failed messages, scale, cost and complementary alerts. |
 | 08 | [Development, tests and upgrades](docs/08-Development.md) | See the repository layout, run tests, regenerate the Deploy to Azure template, or upgrade. |
 | 09 | [Troubleshooting](docs/09-Troubleshooting.md) | Fix an error, from deployment failures to missing emails. |
+| 10 | [Demo guide](docs/10-Demo.md) | Show the solution to a client: a safe test and a real Scheduled Event, step by step. |
 
 ## References
 
