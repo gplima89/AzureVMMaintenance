@@ -69,7 +69,9 @@ These are different problems and may need different teams.
 
 ### B. Prepare the central notification service
 
-Follow the [Terraform instructions in the README](README.md#5-deploy-the-azure-resources-with-terraform).
+Use either the [Deploy to Azure button](README.md#5a-option-a-deploy-to-azure-button-no-terraform)
+or the [Terraform instructions](README.md#5b-option-b-deploy-with-terraform) in the
+README. Both create the same central resources and workflow.
 
 Before deploying widely:
 
@@ -123,17 +125,19 @@ Handle PowerShell installation as a prerequisite, not as an assumption that all
 servers already meet. Follow normal software-installation and restart policies.
 Do not place Azure tokens, Service Bus keys or ServiceNow passwords in the package.
 
-For a small pilot, Terraform's `vm_sender_principal_ids` setting is convenient.
+For a small pilot, listing VM identities directly is convenient (the **Vm Sender
+Principal Ids** form field, or Terraform's `vm_sender_principal_ids`).
 For a large estate, avoid thousands of individual role assignments:
 
 1. Have the identity team create and maintain an appropriate Entra security group.
 2. Add the target VM managed identity service principals to that group.
-3. Configure `sender_group_principal_id` so the group receives queue-scoped send
-   permission.
+3. Enter the group's object ID (**Sender Group Principal Id** in the form, or
+   Terraform's `sender_group_principal_id`) so the group receives queue-scoped
+   send permission.
 4. Allow for identity/group authorization caching and verify actual sends before
    expanding the rollout. Changes can take hours to appear.
 
-The supplied Terraform can grant the group's permission, but it does not create
+The supplied deployment can grant the group's permission, but it does not create
 the group or maintain membership. Enabling identities and joining groups also
 requires an approved process; installing the files alone does not do either.
 
@@ -414,11 +418,12 @@ sometimes called a **shard**: one manageable part of the estate.
 
 Important limits of this project:
 
-- One Terraform deployment provides one queue and one sequential notification
-  workflow. Do not assume one deployment can handle a fleet-wide maintenance
-  burst within your desired warning time.
-- Adding another stack requires distinct resource names and a distinct Terraform
-  state location/key. Do not point two stacks at the same state accidentally.
+- One central deployment (button or Terraform) provides one queue and one
+  sequential notification workflow. Do not assume one deployment can handle a
+  fleet-wide maintenance burst within your desired warning time.
+- Adding another stack requires distinct resource names: a separate resource
+  group with the button, or a distinct Terraform state location/key. Do not point
+  two Terraform stacks at the same state accidentally.
 - Assign each VM to one intended destination. Do not install two competing copies
   of these same named tasks to simulate multiple destinations.
 - Multiple stacks that share a mailbox or ServiceNow instance still share that
@@ -431,8 +436,8 @@ Important limits of this project:
 - The baseline assumes one Entra tenant. For customers in different tenants,
   use separately administered deployments or obtain a reviewed cross-tenant
   architecture; do not assume a group grant makes the current design multitenant.
-- Configure Service Health alerts in each monitored subscription. The existing
-  Terraform creates that alert only in the central subscription.
+- Configure Service Health alerts in each monitored subscription. The supplied
+  deployment creates that alert only in the central subscription.
 
 Queue depth is useful, but **the age of the oldest waiting warning** matters too.
 Ask the monitoring team to add an age check and representative periodic delivery

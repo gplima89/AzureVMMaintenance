@@ -9,6 +9,29 @@ baseline using generally available Azure features. It has offline tests, not
 proof of production capacity or a live deployment certification. Validate your
 tenant, network, connectors and maintenance-burst volume before rolling it out.
 
+## Quick start: choose how to deploy
+
+Pick **one** way to create the central Azure resources. Both create the same
+resources and run the same Logic App workflow.
+
+| | **Option A: Deploy to Azure button** | **Option B: Terraform** |
+|---|---|---|
+| Best for | First deployments, people new to Azure | Teams that already use infrastructure as code |
+| You need | A web browser and Azure permissions | Terraform, Azure CLI and PowerShell 7 on a workstation |
+| How you fill in settings | A form in the Azure portal | A `terraform.tfvars` file |
+| Where the guide is | [Section 5A](#5a-option-a-deploy-to-azure-button-no-terraform) | [Section 5B](#5b-option-b-deploy-with-terraform) |
+
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fgplima89%2FAzureVMMaintenance%2Fmain%2Fdeploy%2Fazuredeploy.json)
+
+The button only opens a form. **Nothing is created until you select Create** on
+the form's review page. Read [section 3](#3-before-you-begin) first.
+
+After either option, you still authorize email once and install the collector on
+each VM ([section 6](#6-install-the-collector-on-a-pilot-windows-vm)). Neither
+option creates VMs or installs software on them.
+
+Do not manage the same resources with both options. Choose one per deployment.
+
 ## 1. What this solution does
 
 ```text
@@ -118,8 +141,12 @@ include these details automatically as part of the structured notification.
 | [scripts/Start-VmDisruptionMonitor.ps1](scripts/Start-VmDisruptionMonitor.ps1) | Runs collection, dispatch, preflight or a synthetic test. |
 | [scripts/VmDisruption.psm1](scripts/VmDisruption.psm1) | Shared API, spool, identity, retry and logging functions. |
 | [scripts/Install-VmDisruptionMonitor.ps1](scripts/Install-VmDisruptionMonitor.ps1) | Installs two Windows scheduled tasks running as SYSTEM. |
-| [terraform/](terraform/) | Central Azure infrastructure and workflow definition. |
+| [terraform/](terraform/) | Option B: central Azure infrastructure as Terraform. |
+| [terraform/modules/workflow_definition/](terraform/modules/workflow_definition/) | The Logic App workflow, shared by both deployment options. Creates no resources itself. |
+| [deploy/azuredeploy.json](deploy/azuredeploy.json) | Option A: ARM template behind the Deploy to Azure button. **Generated; do not edit by hand.** |
+| [tools/Build-AzureDeployTemplate.ps1](tools/Build-AzureDeployTemplate.ps1) | Maintainer tool that regenerates the ARM template from the shared workflow module. |
 | [tests/Test-Collector.ps1](tests/Test-Collector.ps1) | Dependency-free offline PowerShell regression tests. |
+| [tests/Test-DeployTemplate.ps1](tests/Test-DeployTemplate.ps1) | Offline checks that the ARM template is current, safe by default and matches Terraform. |
 | [terraform/tests/](terraform/tests/) | Terraform tests with a mocked Azure provider. |
 | [queries/Windows-DisruptionSignals.kql](queries/Windows-DisruptionSignals.kql) | Optional reactive guest-log investigation query. |
 | [LICENSE](LICENSE) | MIT license. Set the copyright holder to your preferred name if needed. |
@@ -156,24 +183,28 @@ You need:
   supported. Start the `pwsh` application, not `powershell.exe`.
 - Local administrator rights to install the scheduled tasks and register their
   Windows Event Log source.
-- On the deployment workstation: Terraform 1.6+ (1.7+ for mocked tests), Azure CLI,
-  PowerShell 7, and access to the Azure public APIs and Terraform registry.
+- **Option A (button):** only a web browser signed in to the Azure portal.
+- **Option B (Terraform):** on the deployment workstation, Terraform 1.6+ (1.7+
+  for mocked tests), Azure CLI, PowerShell 7, and access to the Azure public APIs
+  and Terraform registry.
 - Deployment rights to create the resource group, Service Bus, Storage, managed
   identity, API connection, workflow and monitoring resources.
 - Rights to create Azure role assignments: Contributor alone is **not enough**.
   Use the approved combination of resource-management and Role Based Access
   Control Administrator/User Access Administrator permissions. Do not grant the
-  running VM or workflow Owner/Contributor.
-- Subscription-level permission for the Service Health rule. Set
-  `enable_service_health_alert = false` if that rule will be managed separately.
+  running VM or workflow Owner/Contributor. With ServiceNow, you also need this
+  right on the Key Vault, which may be in another resource group.
+- Subscription-level permission for the Service Health rule. Turn that option
+  off (`enableServiceHealthAlert` in the form, `enable_service_health_alert` in
+  Terraform) if that rule will be managed separately.
 - A Microsoft 365 account with an Exchange Online mailbox and permission to
   authorize the Outlook connector. It sends mail as the authorized account.
   Use an approved integration account, not an employee's personal account.
 - If ServiceNow is enabled: an approved integration account with read/create
   permission on the `incident` table and access to its `correlation_id` field.
 
-Terraform does not create VMs, install PowerShell, enable VM identities, create
-Microsoft 365 accounts, or bypass organization policies.
+Neither deployment option creates VMs, installs PowerShell, enables VM
+identities, creates Microsoft 365 accounts, or bypasses organization policies.
 
 ### Network access
 
@@ -183,7 +214,7 @@ This selected low-cost design uses authenticated **public endpoints**:
 |---|---|
 | VM | Local HTTP `169.254.169.254` for metadata/identity, bypassing proxies; HTTPS 443 to `<namespace>.servicebus.windows.net`. |
 | Logic App | HTTPS to Service Bus, Microsoft 365 connector infrastructure, Table Storage when checkpoints are enabled; optionally Key Vault and ServiceNow. |
-| Workstation | Azure management/identity endpoints and Terraform/provider download endpoints. |
+| Workstation | Azure portal (Option A), or Azure management/identity endpoints and Terraform/provider download endpoints (Option B). |
 
 There is **no inbound listener on the VM**, and no VNet, subnet, peering or private
 endpoint is created. A VNet would not make this Standard Service Bus endpoint
@@ -203,7 +234,10 @@ Perform this for a small pilot first:
 3. On **System assigned**, set **Status** to **On**, then select **Save**.
 4. Copy the **Object (principal) ID**. This is not the VM resource ID, subscription
    ID, application/client ID, or a user identity.
-5. Put that GUID into `vm_sender_principal_ids` in your Terraform settings.
+5. Give that GUID to the deployment: the **Vm Sender Principal Ids** form field
+   (Option A, as a JSON list) or `vm_sender_principal_ids` (Option B). With
+   Option A you can instead grant access after deployment; see step 5 of
+   [section 5A](#5a-option-a-deploy-to-azure-button-no-terraform).
 
 Enabling identity changes the VM's Azure configuration but does not intentionally
 restart it. Obtain the workload owner's approval before making any change.
@@ -216,9 +250,10 @@ state/refresh operations are difficult to operate.
 
 For large rollouts, have the identity/platform team maintain an **existing Entra
 security group** containing the relevant VM managed identity service principals.
-Set `sender_group_principal_id` to that group's object ID. Terraform gives the
-group queue-scoped **Azure Service Bus Data Sender**, not namespace management
-rights. This project does not create the group or manage its membership.
+Set the group's object ID in **Sender Group Principal Id** (Option A) or
+`sender_group_principal_id` (Option B). The deployment gives the group
+queue-scoped **Azure Service Bus Data Sender**, not namespace management rights.
+This project does not create the group or manage its membership.
 
 Validate managed-identity group-based access in your environment. Membership and
 RBAC changes can be cached for hours (managed identity authorization caches can
@@ -226,7 +261,150 @@ take around 24 hours to refresh); an immediate retry does not prove a grant is
 incorrect. Shard access by operational boundary. Use individual grants only for
 small pilots or where your platform team explicitly manages the assignment budget.
 
-## 5. Deploy the Azure resources with Terraform
+## 5A. Option A: Deploy to Azure button (no Terraform)
+
+The button opens this project's ARM template
+([deploy/azuredeploy.json](deploy/azuredeploy.json)) in the Azure portal as a
+form. Its defaults match the configuration that was tested end to end: email
+only, no checkpoint Storage account, and the Logic App switched **off** until
+you authorize email.
+
+[![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fgplima89%2FAzureVMMaintenance%2Fmain%2Fdeploy%2Fazuredeploy.json)
+
+### Step 1. Open the form
+
+Select **Deploy to Azure** and sign in with an account that has the permissions
+listed in [section 3](#3-before-you-begin). A **Custom deployment** page opens.
+The button always uses the template on this repository's `main` branch.
+
+### Step 2. Fill in the form
+
+Under **Project details**:
+
+- **Subscription:** the subscription that will hold the central resources.
+- **Resource group:** select **Create new** and enter a dedicated name, for
+  example `rg-vm-disruption-prod`. A dedicated group makes later removal simple.
+- **Region:** where the resource group is created. The resources use the same
+  region unless you change **Location** below.
+
+Under **Instance details** (the portal shows each field's help when you hover
+over the **i** icon):
+
+| Form field | What to enter |
+|---|---|
+| **Location** | Leave the default to use the resource group's region. |
+| **Name Prefix** | Short name such as `vmnotice`: 3-20 lowercase letters, digits or hyphens, starting with a letter. It is used to name every resource. |
+| **Operations Email** | **Required.** One mailbox or distribution-group address that receives disruption emails and infrastructure alerts. |
+| **Enable Checkpoints** | Leave **false** to start. **true** adds a small Table Storage account that reduces duplicate emails/tickets after retries. That account uses a public endpoint with Microsoft Entra sign-in only; if your organization's Azure Policy disables Storage public access, the Logic App cannot reach it, so keep **false**. |
+| **Vm Sender Principal Ids** | Leave `[]` and grant VMs in step 5, or enter VM identity Object (principal) IDs as a JSON list: `["<first VM object ID>", "<second VM object ID>"]`. |
+| **Sender Group Principal Id** | Optional. Object ID of an existing Entra security group of VM identities. Preferred for many VMs. |
+| **Enable Workflow** | Leave **false**. You switch it on in step 7, after email is authorized. |
+| **Enable Service Health Alert** | **true** emails Azure Service Health notices for this subscription. Choose **false** if you lack subscription-level permission or already have such alerts. |
+| **Service Now ...** (5 fields) | Leave **all blank** for email only. To create ServiceNow incidents, see [section 8](#8-optional-servicenow-integration). |
+| **Service Bus Namespace Name** | Leave blank to generate a unique name. |
+| **Queue Name** | Leave `vm-disruptions`. |
+| **Checkpoint Storage Account Name** | Leave blank to generate a unique name (used only when checkpoints are enabled). |
+| **Poll Interval Minutes** | Leave `1`. Larger values cost slightly less but delay warnings. |
+| **Backlog Alert Threshold** | Leave `100`. |
+| **Tags** | Optional JSON labels, for example `{"purpose":"vm-disruption-notifications","owner":"ops-team"}`. |
+
+No field asks for a password. Never type one into the form.
+
+### Step 3. Review and create
+
+1. Select **Review + create**. Azure checks the values and your permissions.
+   Fix any red messages; see [section 13](#13-troubleshooting).
+2. **This step creates billable resources.** Service Bus Standard has a monthly
+   base charge (about US$10 at retail list price when this was tested). Logic App
+   runs, alerts and optional storage add small usage charges. Use the
+   [Azure pricing calculator](https://azure.microsoft.com/pricing/calculator/) for
+   your region and agreement.
+3. Select **Create**. Deployment normally takes 3-5 minutes.
+
+### Step 4. Save the outputs
+
+When **Your deployment is complete** appears, select **Outputs** in the left
+menu. You can always return later through the resource group's
+**Settings > Deployments** page.
+
+| Output | Use it for |
+|---|---|
+| `collectorInstallCommand` | Ready-made installer command for each VM ([section 6](#6-install-the-collector-on-a-pilot-windows-vm)). |
+| `serviceBusNamespace`, `queueName` | The values the VM collector needs. |
+| `outlookConnectionPortalUrl` | Step 6: authorize email. |
+| `logicAppPortalUrl` | Step 7: enable the workflow and view its runs. |
+| `queueResourceId` | Where to grant VM send permissions. |
+| `workflowIdentityPrincipalId` | The workflow's identity, for audits. |
+
+### Step 5. Let VMs send to the queue
+
+Skip this if you entered VM or group IDs in the form. Otherwise, for each pilot
+VM (with its system-assigned identity enabled, [section 4](#4-set-up-a-pilot-vms-managed-identity)):
+
+1. Open the Service Bus namespace from the resource group, then
+   **Entities > Queues > vm-disruptions**.
+2. Select **Access control (IAM) > Add > Add role assignment**.
+3. Choose the role **Azure Service Bus Data Sender**, then **Next**.
+4. For **Assign access to**, choose **Managed identity**, select **+ Select
+   members**, choose **Virtual machine**, select the VMs, then **Select**.
+5. Select **Review + assign**.
+
+Assign the role on the **queue**, not the namespace or subscription. New
+permissions can take from minutes to several hours to take effect.
+
+### Step 6. Authorize email
+
+1. Open `outlookConnectionPortalUrl`.
+2. Select **Authorize** and complete the Microsoft sign-in window. Allow pop-ups
+   if the browser blocks it, and **wait until the window closes**.
+3. Only then select **Save**.
+4. On the connection's **Overview**, confirm **Status** is **Connected**. If it
+   still shows an error, sign-in did not finish; repeat steps 2-3.
+
+Use an approved integration mailbox; email is sent as the authorized account.
+
+### Step 7. Turn on the Logic App
+
+Open `logicAppPortalUrl` and select **Enable**. It checks the queue every
+minute. **Run history** should show successful runs even when the queue is empty.
+You can also test the alert email from the action group
+(`<prefix>-operations`) with its **Test** button.
+
+Continue with [section 6](#6-install-the-collector-on-a-pilot-windows-vm) to
+install the collector and send a safe test notification.
+
+### Changing settings later
+
+1. Open the resource group, then **Settings > Deployments**, select the latest
+   deployment and choose **Redeploy**. The form opens with the previous values.
+2. Keep the same resource group and **Name Prefix**. A different prefix creates
+   a second, separate set of resources.
+3. Set **Enable Workflow** to **true** if the Logic App is already on. Leaving it
+   **false** switches the Logic App off again.
+4. Do not change **Service Bus Namespace Name** or **Queue Name** after VMs are
+   installed; they would keep sending to the old queue.
+
+In testing, redeploying kept an authorized Outlook connection **Connected**.
+Still check its status after every redeploy.
+
+Turning an option off does **not** delete what it created earlier. For example,
+an old checkpoint Storage account or ServiceNow Key Vault permission remains.
+Delete those manually if no longer needed.
+
+### What the button creates
+
+| Resource | Name |
+|---|---|
+| Workflow managed identity | `<prefix>-workflow` |
+| Service Bus Standard namespace and queue | `<prefix>-<unique>` / `vm-disruptions` |
+| Outlook (Office 365) API connection | `<prefix>-outlook` |
+| Logic App (Consumption) | `<prefix>-notify` |
+| Action group and alerts | `<prefix>-operations`, `-deadletters`, `-backlog`, `-workflow-failures`, optional `-service-health` |
+| Optional checkpoint Storage account and table | `vmdcp<unique>` / `notificationcheckpoints` |
+| Queue-scoped permissions | Receiver for the workflow; Sender for the VMs/group you entered |
+| Optional Key Vault permission (ServiceNow) | Created by a nested deployment named `<prefix>-keyvault-access` |
+
+## 5B. Option B: Deploy with Terraform
 
 ### A. Prepare your workstation
 
@@ -370,7 +548,7 @@ terraform validate
 terraform plan -out="deployment.tfplan"
 ```
 
-For a remote backend use the initialization command from section B instead of
+For a remote backend use the initialization command from step B instead of
 plain `terraform init`. Check each command succeeded before continuing.
 
 **Read the plan.** It should create the named central resources and configured
@@ -416,7 +594,9 @@ organization's approved process. Follow your execution policy; do not use
 `-ExecutionPolicy Bypass` to defeat policy. In an AllSigned environment, have
 your code-signing process sign the scripts and module before installation.
 
-Get the namespace and queue name from the Terraform outputs, then:
+Get the namespace and queue name from the deployment outputs. Option A: the
+deployment's **Outputs** page also shows a ready-made `collectorInstallCommand`.
+Option B: `terraform output`. Then:
 
 ```powershell
 Set-Location C:\Temp\VmDisruption
@@ -561,13 +741,29 @@ Microsoft 365 email still uses its managed connector.
    the portal or approved secrets process. The vault must use Azure RBAC and be
    reachable by the Consumption workflow through its permitted public endpoint.
    A private-only vault cannot be reached by this design.
-4. Uncomment the `servicenow` object in `terraform.tfvars.example`, copy it to
-   your actual tfvars file, and set instance URL, username, secret URI, vault
-   resource ID, and optional assignment-group **sys_id**, not its display name.
-5. Terraform grants the workflow identity `Key Vault Secrets User` at the
+4. Option B (Terraform): uncomment the `servicenow` object in
+   `terraform.tfvars.example`, copy it to your actual tfvars file, and set
+   instance URL, username, secret URI, vault resource ID, and optional
+   assignment-group **sys_id**, not its display name.
+
+   Option A (button): fill in these form fields and leave the rest unchanged:
+
+   | Form field | Value |
+   |---|---|
+   | **Service Now Instance Url** | `https://yourinstance.service-now.com`. Filling this in turns ServiceNow on. |
+   | **Service Now Username** | The integration account username. |
+   | **Service Now Key Vault Resource Id** | The vault's **Resource ID** from its **Properties** page (starts with `/subscriptions/`). The vault may be in another resource group. |
+   | **Service Now Password Secret Name** | The secret's name only, for example `servicenow-password`. The latest version is always used. |
+   | **Service Now Assignment Group Sys Id** | Optional 32-character sys_id. |
+
+   When the instance URL is set, also fill in the username, vault and secret
+   name; the form cannot detect a missing one, and ticket creation would then
+   fail at run time.
+5. The deployment grants the workflow identity `Key Vault Secrets User` at the
    configured vault scope. For stricter isolation, use a dedicated integration
    vault or have your platform team replace this with a secret-scoped grant.
-6. Review/apply the Terraform change and send a synthetic notification.
+6. Review/apply the Terraform change, or redeploy the form (Option A), and send
+   a synthetic notification.
 
 The password is fetched at runtime and hidden in relevant Logic App run-history
 inputs/outputs. It is not read by Terraform. Do not paste passwords into tfvars,
@@ -585,7 +781,9 @@ case. A changed schedule/detail set may therefore create another incident.
 Configure a ServiceNow-side uniqueness/idempotency rule if duplicate incidents
 would be unacceptable; lookup-then-create alone is not an atomic guarantee.
 
-To disable new ticket creation, set `servicenow = null` and review/apply.
+To disable new ticket creation, set `servicenow = null` and review/apply
+(Option B), or clear the **Service Now Instance Url** field and redeploy
+(Option A; the earlier Key Vault permission remains until you remove it).
 Queued messages will then require only email; they are not saved for later ticket
 creation once completed. Re-enabling does not backfill old messages.
 
@@ -837,6 +1035,13 @@ notification delivery path.
 | No events and no failures | May be normal, or the collector/workflow may be stopped. Run a synthetic end-to-end test and inspect task/status freshness. |
 | Service Health absent from another subscription | Configure that subscription separately; the supplied rule is central-subscription only. |
 | Partial Terraform apply | Keep state, inspect the Azure error, fix the cause, then re-plan. Do not delete the state file or manually recreate resources blindly. |
+| Deploy to Azure: `AuthorizationFailed` on `roleAssignments/write` | Your account can create resources but not permissions. Ask for Role Based Access Control Administrator (or User Access Administrator) on the resource group, and on the Key Vault when using ServiceNow. |
+| Deploy to Azure: `RequestDisallowedByPolicy` | An Azure Policy blocked a resource or setting. Share the policy name with your administrator; do not try to bypass it. |
+| Deploy to Azure: name already taken | Leave **Service Bus Namespace Name** and **Checkpoint Storage Account Name** blank so unique names are generated, or choose new ones. |
+| Deploy to Azure: `<prefix>-keyvault-access` failed | Check the **Service Now Key Vault Resource Id** (full ID from the vault's Properties page), that the vault exists, and that you may assign roles on it. |
+| Deploy to Azure: second set of resources appeared | A different **Name Prefix** or resource group was used on redeploy. Delete the unintended set; redeploy with the original values. |
+| Logic App switched off after a redeploy | **Enable Workflow** was left `false`. Select **Enable** on the Logic App, and set the field to `true` next time. |
+| Checkpoints on, workflow fails with Table Storage 403 | Your organization's policy may have disabled public access on the checkpoint Storage account. Redeploy with **Enable Checkpoints** = `false` (duplicates become possible), then delete the unused Storage account. |
 
 ## 14. Tests, acceptance and upgrades
 
@@ -844,11 +1049,17 @@ Offline tests, from the project root:
 
 ```powershell
 pwsh -NoProfile -File .\tests\Test-Collector.ps1
+pwsh -NoProfile -File .\tests\Test-DeployTemplate.ps1
 terraform -chdir=terraform init -backend=false
 terraform -chdir=terraform fmt -check -recursive
 terraform -chdir=terraform validate
 terraform -chdir=terraform test
 ```
+
+`Test-DeployTemplate.ps1` needs Terraform on PATH but no Azure sign-in. It
+confirms that the Deploy to Azure template is current with the shared workflow
+module, that its defaults are the safe first-deployment values, and that it
+requests no passwords, uses only GA API versions and keeps key-based access off.
 
 The Terraform test file declares a **mock provider**. Its simulated `apply` runs
 do not authenticate to Azure or create real resources. `terraform init` downloads
@@ -866,6 +1077,37 @@ was traced from the VM spool through queue acceptance, successful email and
 message completion actions, and confirmed mailbox receipt. This does **not**
 validate live ServiceNow/checkpoint integration, arbitrary tenant policies,
 all supported Windows releases, fleet throughput or disaster recovery.
+
+The Deploy to Azure template was deployed five times into a temporary resource
+group: email only; with checkpoints; ServiceNow with and without checkpoints
+(using an RBAC Key Vault); and the defaults plus the Service Health alert and a
+sender permission. Each time, the workflow definition Azure stored was compared
+with the Terraform module's rendering for the same values and matched exactly
+(ignoring the read-only `evaluatedRecurrence` that Logic Apps adds). An authorized
+Outlook connection stayed **Connected** across four redeploys. These runs
+validated resource creation, permissions and workflow content only; the test
+Logic App stayed disabled, so no live ServiceNow call was made. The
+**Sender Group Principal Id** field and the portal form's appearance were not
+exercised live.
+
+### Maintaining the Deploy to Azure template
+
+The ARM template is **generated**. Never edit `deploy/azuredeploy.json` by hand.
+After changing anything in `terraform/modules/workflow_definition/` or the
+generator, run:
+
+```powershell
+pwsh -NoProfile -File .\tools\Build-AzureDeployTemplate.ps1
+pwsh -NoProfile -File .\tests\Test-DeployTemplate.ps1
+```
+
+The generator renders the four workflow variants with Terraform, converts them
+to ARM expressions, and refuses to write the template unless evaluating those
+expressions reproduces Terraform's output exactly. Commit the module change and
+the regenerated template together. The button serves whatever is on `main`, so
+publish only tested changes there. Infrastructure settings outside the workflow
+(for example queue or alert properties) exist in both `terraform/main.tf` and the
+generator; change both, and extend the template test when you do.
 
 Collector tests use fixtures: no Azure tenant connection, VM changes, Windows
 task installation or real emails occur. They cover empty/malformed IMDS results,
@@ -894,9 +1136,10 @@ automatic fleet enrollment/upgrade is performed by this project.
 
 ### Upgrading from schema 1 to schema 2
 
-1. **Update the central workflow first:** run Terraform validation, review a
-   plan and apply the updated workflow. It accepts both schema 1 and schema 2;
-   the original workflow accepted only schema 1.
+1. **Update the central workflow first:** redeploy the form (Option A), or run
+   Terraform validation, review a plan and apply the updated workflow (Option B).
+   It accepts both schema 1 and schema 2; the original workflow accepted only
+   schema 1.
 2. Back up the pilot VM's spool securely, then run the updated installer to
    replace the collector files. Existing pending schema 1 records are not
    rewritten or deleted and can still be dispatched.
@@ -926,15 +1169,27 @@ cleanup process after retention requirements are met. Remove obsolete sender
 group memberships/grants; do not turn off VM identities used by other software.
 
 To remove central resources, first stop senders, drain/review queues and preserve
-required audit/checkpoint data. From the correct Terraform working directory and
-backend, run `terraform plan -destroy`, review it, then use an approved
-`terraform destroy` procedure. Destruction deletes the queue, checkpoint store,
-workflow and dedicated resource group; it is not a recovery action for an error.
-Keep the separate Terraform state backend and its recovery records protected.
+required audit/checkpoint data.
+
+- **Option A (button):** delete the dedicated resource group in the portal
+  (**Delete resource group**, then type its name). This removes the queue,
+  workflow, connection, alerts, optional checkpoint storage and their
+  permissions. If you used ServiceNow, also remove the workflow identity's
+  **Key Vault Secrets User** assignment from the vault's **Access control (IAM)**
+  page, because that vault is outside the deleted group.
+- **Option B (Terraform):** from the correct Terraform working directory and
+  backend, run `terraform plan -destroy`, review it, then use an approved
+  `terraform destroy` procedure. Keep the separate Terraform state backend and
+  its recovery records protected.
+
+Deletion removes the queue, checkpoint store, workflow and dedicated resource
+group; it is not a recovery action for an error.
 
 ## References
 
 - [Windows Scheduled Events API](https://learn.microsoft.com/azure/virtual-machines/windows/scheduled-events)
+- [Deploy to Azure button](https://learn.microsoft.com/azure/azure-resource-manager/templates/deploy-to-azure-button)
+- [Assign Azure roles in the portal](https://learn.microsoft.com/azure/role-based-access-control/role-assignments-portal)
 - [Scheduled Events overview and warning limitations](https://learn.microsoft.com/azure/virtual-machines/scheduled-events-overview)
 - [Service Bus REST send](https://learn.microsoft.com/rest/api/servicebus/send-message-to-queue)
 - [Service Bus REST peek-lock](https://learn.microsoft.com/rest/api/servicebus/peek-lock-message-non-destructive-read)
