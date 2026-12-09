@@ -9,7 +9,7 @@ For maintainers: repository layout, tests, regenerating the Deploy to Azure temp
 | File/folder | Purpose |
 |---|---|
 | [README](../README.md) and this `docs/` folder | Project overview and the step-by-step guides listed in the README's documentation index. |
-| [LargeScale.md](LargeScale.md) | High/mid-level rollout guide for hundreds or thousands of servers, including deployment-tool choices, parallel waves and acceptance checks. |
+| [06-LargeScale.md](06-LargeScale.md) | High/mid-level rollout guide for hundreds or thousands of servers, including deployment-tool choices, parallel waves and acceptance checks. |
 | [scripts/Start-VmDisruptionMonitor.ps1](../scripts/Start-VmDisruptionMonitor.ps1) | Runs collection, dispatch, preflight or a synthetic test. |
 | [scripts/VmDisruption.psm1](../scripts/VmDisruption.psm1) | Shared API, spool, identity, retry and logging functions. |
 | [scripts/Install-VmDisruptionMonitor.ps1](../scripts/Install-VmDisruptionMonitor.ps1) | Installs two Windows scheduled tasks running as SYSTEM. |
@@ -109,7 +109,7 @@ optional metadata including zero/unknown duration, activation timeouts,
 preview-advisory isolation, legacy spool compatibility, spool limits, delivery,
 throttling/backoff, corrupt files and retention.
 
-Before production sign-off, perform the live checks in [InstallCollector.md](InstallCollector.md) plus:
+Before production sign-off, perform the live checks in [04-InstallCollector.md](04-InstallCollector.md) plus:
 
 - Correct behavior under Service Bus, Outlook, Table Storage, Key Vault and
   ServiceNow failures; no queue completion before enabled notifications succeed.

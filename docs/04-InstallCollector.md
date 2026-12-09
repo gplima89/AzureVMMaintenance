@@ -2,7 +2,7 @@
 
 [← Back to README](../README.md)
 
-Enable each VM's managed identity first; you can do this before deploying the central resources. Install the collector after deploying them with [Deploy to Azure](DeployToAzure.md) or [Terraform](DeployWithTerraform.md).
+Enable each VM's managed identity first; you can do this before deploying the central resources. Install the collector after deploying them with [Deploy to Azure](02-DeployToAzure.md) or [Terraform](03-DeployWithTerraform.md).
 
 ## Set up a pilot VM's managed identity
 
@@ -17,7 +17,7 @@ Perform this for a small pilot first:
 5. Give that GUID to the deployment: the **Vm Sender Principal Ids** form field
    (Option A, as a JSON list) or `vm_sender_principal_ids` (Option B). With
    Option A you can instead grant access after deployment; see
-   [step 5 of the Deploy to Azure guide](DeployToAzure.md#step-5-let-vms-send-to-the-queue).
+   [step 5 of the Deploy to Azure guide](02-DeployToAzure.md#step-5-let-vms-send-to-the-queue).
 
 Enabling identity changes the VM's Azure configuration but does not intentionally
 restart it. Obtain the workload owner's approval before making any change.

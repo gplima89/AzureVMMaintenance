@@ -1,7 +1,7 @@
 terraform {
   required_version = ">= 1.6, < 2.0"
   # For production, enable this AFTER creating a separate state backend.
-  # See docs/DeployWithTerraform.md: Protect Terraform state.
+  # See docs/03-DeployWithTerraform.md: Protect Terraform state.
   # backend "azurerm" {}
   required_providers {
     azurerm = {

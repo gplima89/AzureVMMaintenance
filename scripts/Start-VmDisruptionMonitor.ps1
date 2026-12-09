@@ -32,8 +32,8 @@ Checks metadata, token retrieval, DNS and a temporary local write, not delivery.
 .\Start-VmDisruptionMonitor.ps1 -Mode Test -ServiceBusNamespace mynamespace -QueueName vm-disruptions
 Saves a test event for the dispatcher. It can send real email/create a test case.
 .NOTES
-Use the installer for normal operation. See docs/Troubleshooting.md and
-docs/Operations.md for troubleshooting and the difference between a running
+Use the installer for normal operation. See docs/09-Troubleshooting.md and
+docs/07-Operations.md for troubleshooting and the difference between a running
 task, queue acceptance and actual notification.
 #>
 [CmdletBinding()]

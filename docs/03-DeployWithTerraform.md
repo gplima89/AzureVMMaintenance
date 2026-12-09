@@ -2,7 +2,7 @@
 
 [← Back to README](../README.md)
 
-Use this option if your team already works with Terraform. For a browser-only deployment, use [Option A: Deploy to Azure](DeployToAzure.md). Do not manage the same resources with both options. Read the [prerequisites](Prerequisites.md) first.
+Use this option if your team already works with Terraform. For a browser-only deployment, use [Option A: Deploy to Azure](02-DeployToAzure.md). Do not manage the same resources with both options. Read the [prerequisites](01-Prerequisites.md) first.
 
 ## A. Prepare your workstation
 
@@ -99,7 +99,7 @@ Replace every placeholder:
 | `poll_interval_minutes` | Central polling, default 1; raising it saves some calls but delays warnings. |
 | `backlog_alert_threshold` | Default 100 active messages; tune after load testing. |
 | `enable_service_health_alert` | Default true; affects only the central subscription. |
-| `servicenow` | Default null. See [ServiceNow.md](ServiceNow.md) to enable. |
+| `servicenow` | Default null. See [05-ServiceNow.md](05-ServiceNow.md) to enable. |
 | `tags` | Optional ownership, billing and environment labels. |
 
 Resource names must meet Azure naming rules and organizational policy. Region,

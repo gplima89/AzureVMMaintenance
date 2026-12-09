@@ -19,7 +19,7 @@ resources and run the same Logic App workflow.
 | Best for | First deployments, people new to Azure | Teams that already use infrastructure as code |
 | You need | A web browser and Azure permissions | Terraform, Azure CLI and PowerShell 7 on a workstation |
 | How you fill in settings | A form in the Azure portal | A `terraform.tfvars` file |
-| Step-by-step guide | [docs/DeployToAzure.md](docs/DeployToAzure.md) | [docs/DeployWithTerraform.md](docs/DeployWithTerraform.md) |
+| Step-by-step guide | [docs/02-DeployToAzure.md](docs/02-DeployToAzure.md) | [docs/03-DeployWithTerraform.md](docs/03-DeployWithTerraform.md) |
 
 [![Deploy to Azure](https://aka.ms/deploytoazurebutton)](https://portal.azure.com/#create/Microsoft.Template/uri/https%3A%2F%2Fraw.githubusercontent.com%2Fgplima89%2FAzureVMMaintenance%2Fmain%2Fdeploy%2Fazuredeploy.json)
 
@@ -29,17 +29,17 @@ the form's review page. Do not manage the same resources with both options.
 The whole setup, in order:
 
 1. **Check the prerequisites:** permissions, network access, PowerShell 7 and a
-   Microsoft 365 sending account. See [docs/Prerequisites.md](docs/Prerequisites.md).
+   Microsoft 365 sending account. See [docs/01-Prerequisites.md](docs/01-Prerequisites.md).
 2. **Enable a managed identity on a few pilot VMs.** See
-   [docs/InstallCollector.md](docs/InstallCollector.md#set-up-a-pilot-vms-managed-identity).
-3. **Deploy the central resources** with [Option A](docs/DeployToAzure.md) or
-   [Option B](docs/DeployWithTerraform.md).
+   [docs/04-InstallCollector.md](docs/04-InstallCollector.md#set-up-a-pilot-vms-managed-identity).
+3. **Deploy the central resources** with [Option A](docs/02-DeployToAzure.md) or
+   [Option B](docs/03-DeployWithTerraform.md).
 4. **Authorize email and turn on the Logic App.** Both guides walk you through it.
 5. **Install the collector on each pilot VM and send a safe test notification.**
-   See [docs/InstallCollector.md](docs/InstallCollector.md#install-the-collector-on-a-pilot-windows-vm).
+   See [docs/04-InstallCollector.md](docs/04-InstallCollector.md#install-the-collector-on-a-pilot-windows-vm).
 
-Optional next steps: [create ServiceNow incidents](docs/ServiceNow.md), then
-[roll out to many servers](docs/LargeScale.md).
+Optional next steps: [create ServiceNow incidents](docs/05-ServiceNow.md), then
+[roll out to many servers](docs/06-LargeScale.md).
 
 Neither option creates VMs or installs software on them.
 
@@ -121,7 +121,7 @@ is copied to the VMs.
   subscription. Repeat Service Health configuration in other subscriptions.
 - Resource Health, administrative Activity Log, and guest-log alert rules are
   complementary work, not automatically provisioned fleet-wide by this stack.
-  [Operations](docs/Operations.md#complementary-alerts-and-existing-log-analytics) explains those extensions.
+  [Operations](docs/07-Operations.md#complementary-alerts-and-existing-log-analytics) explains those extensions.
 
 ### Relationship to Microsoft's Scheduled Events article
 
@@ -146,17 +146,20 @@ include these details automatically as part of the structured notification.
 
 ## Documentation
 
-| Guide | Read it when you want to... |
-|---|---|
-| [Prerequisites](docs/Prerequisites.md) | Check permissions, accounts and network access before deploying. |
-| [Option A: Deploy to Azure](docs/DeployToAzure.md) | Deploy from a portal form, change settings later, or remove the deployment. |
-| [Option B: Terraform](docs/DeployWithTerraform.md) | Deploy, update or remove with Terraform, including state protection. |
-| [Install the collector](docs/InstallCollector.md) | Enable VM identities, install the scheduled tasks, run a test, see every PowerShell parameter, or remove the collector. |
-| [ServiceNow integration](docs/ServiceNow.md) | Create ServiceNow incidents in addition to email. |
-| [Operations](docs/Operations.md) | Understand duplicates and retries, monitoring, replaying failed messages, scale, cost and complementary alerts. |
-| [Large-scale rollout](docs/LargeScale.md) | Deploy to hundreds or thousands of servers in safe waves. |
-| [Troubleshooting](docs/Troubleshooting.md) | Fix an error, from deployment failures to missing emails. |
-| [Development, tests and upgrades](docs/Development.md) | See the repository layout, run tests, regenerate the Deploy to Azure template, or upgrade. |
+The guides in [docs/](docs/) are numbered in the order you will usually need
+them. Use **either** 02 or 03, not both.
+
+| # | Guide | Read it when you want to... |
+|---|---|---|
+| 01 | [Prerequisites](docs/01-Prerequisites.md) | Check permissions, accounts and network access before deploying. |
+| 02 | [Option A: Deploy to Azure](docs/02-DeployToAzure.md) | Deploy from a portal form, change settings later, or remove the deployment. |
+| 03 | [Option B: Terraform](docs/03-DeployWithTerraform.md) | Deploy, update or remove with Terraform, including state protection. |
+| 04 | [Install the collector](docs/04-InstallCollector.md) | Enable VM identities, install the scheduled tasks, run a test, see every PowerShell parameter, or remove the collector. |
+| 05 | [ServiceNow integration](docs/05-ServiceNow.md) | Optional: create ServiceNow incidents in addition to email. |
+| 06 | [Large-scale rollout](docs/06-LargeScale.md) | Deploy to hundreds or thousands of servers in safe waves. |
+| 07 | [Operations](docs/07-Operations.md) | Understand duplicates and retries, monitoring, replaying failed messages, scale, cost and complementary alerts. |
+| 08 | [Development, tests and upgrades](docs/08-Development.md) | See the repository layout, run tests, regenerate the Deploy to Azure template, or upgrade. |
+| 09 | [Troubleshooting](docs/09-Troubleshooting.md) | Fix an error, from deployment failures to missing emails. |
 
 ## References
 

@@ -72,8 +72,8 @@ These are different problems and may need different teams.
 
 ### B. Prepare the central notification service
 
-Use either the [Deploy to Azure button](DeployToAzure.md) or the
-[Terraform instructions](DeployWithTerraform.md). Both create the same central
+Use either the [Deploy to Azure button](02-DeployToAzure.md) or the
+[Terraform instructions](03-DeployWithTerraform.md). Both create the same central
 resources and workflow.
 
 Before deploying widely:
@@ -380,7 +380,7 @@ collector does not currently upload a fleet inventory or a central heartbeat.
 
 ### End-to-end acceptance: verify the route to the team
 
-Use the collector's [synthetic notification mode](InstallCollector.md#check-and-send-a-safe-synthetic-test)
+Use the collector's [synthetic notification mode](04-InstallCollector.md#check-and-send-a-safe-synthetic-test)
 to check queue acceptance,
 successful workflow processing, mailbox receipt and optional ServiceNow creation.
 No actual restart or maintenance is needed.
@@ -479,7 +479,7 @@ enabled state deliberately when resuming.
 
 Do not delete the ProgramData spool or purge the queue to make a deployment
 dashboard look healthy. Preserve records, investigate, and follow the
-[replay/recovery guidance](Operations.md#failed-messages-and-replay).
+[replay/recovery guidance](07-Operations.md#failed-messages-and-replay).
 
 ## 13. Keep ongoing effort and cost reasonable
 
@@ -501,8 +501,8 @@ Repeat that proven process in controlled parallel waves.
 ## References and next steps
 
 - [Project overview and documentation index](../README.md)
-- [Install the collector and PowerShell parameters](InstallCollector.md)
-- [Troubleshooting](Troubleshooting.md)
+- [Install the collector and PowerShell parameters](04-InstallCollector.md)
+- [Troubleshooting](09-Troubleshooting.md)
 - [Windows Custom Script Extension](https://learn.microsoft.com/azure/virtual-machines/extensions/custom-script-windows)
 - [Options for running scripts on Windows Azure VMs](https://learn.microsoft.com/azure/virtual-machines/windows/run-scripts-in-vm)
 - [Azure Automation extension-based Hybrid Runbook Workers](https://learn.microsoft.com/azure/automation/automation-hybrid-runbook-worker)

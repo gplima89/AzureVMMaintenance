@@ -59,7 +59,7 @@ foreach ($directory in @($installDirectory, $stateDirectory)) {
     Set-Acl -LiteralPath $directory -AclObject $acl
 }
 # Stop only this project's named tasks before replacing files. An update creates
-# a brief collection gap, so use the pilot/change process in docs/LargeScale.md.
+# a brief collection gap, so use the pilot/change process in docs/06-LargeScale.md.
 foreach ($mode in @('Collect','Dispatch')) {
     $existing = Get-ScheduledTask -TaskName "AzureVmDisruption-$mode" -ErrorAction SilentlyContinue
     if ($existing) {

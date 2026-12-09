@@ -2,7 +2,7 @@
 
 [← Back to README](../README.md)
 
-Prefer infrastructure as code? Use [Option B: Terraform](DeployWithTerraform.md) instead. Do not manage the same resources with both options.
+Prefer infrastructure as code? Use [Option B: Terraform](03-DeployWithTerraform.md) instead. Do not manage the same resources with both options.
 
 The button opens this project's ARM template
 ([deploy/azuredeploy.json](../deploy/azuredeploy.json)) in the Azure portal as a
@@ -15,7 +15,7 @@ you authorize email.
 ## Step 1. Open the form
 
 Select **Deploy to Azure** and sign in with an account that has the permissions
-listed in [prerequisites](Prerequisites.md). A **Custom deployment** page opens.
+listed in [prerequisites](01-Prerequisites.md). A **Custom deployment** page opens.
 The button always uses the template on this repository's `main` branch.
 
 ## Step 2. Fill in the form
@@ -41,7 +41,7 @@ over the **i** icon):
 | **Sender Group Principal Id** | Optional. Object ID of an existing Entra security group of VM identities. Preferred for many VMs. |
 | **Enable Workflow** | Leave **false**. You switch it on in step 7, after email is authorized. |
 | **Enable Service Health Alert** | **true** emails Azure Service Health notices for this subscription. Choose **false** if you lack subscription-level permission or already have such alerts. |
-| **Service Now ...** (5 fields) | Leave **all blank** for email only. To create ServiceNow incidents, see [ServiceNow guide](ServiceNow.md). |
+| **Service Now ...** (5 fields) | Leave **all blank** for email only. To create ServiceNow incidents, see [ServiceNow guide](05-ServiceNow.md). |
 | **Service Bus Namespace Name** | Leave blank to generate a unique name. |
 | **Queue Name** | Leave `vm-disruptions`. |
 | **Checkpoint Storage Account Name** | Leave blank to generate a unique name (used only when checkpoints are enabled). |
@@ -54,7 +54,7 @@ No field asks for a password. Never type one into the form.
 ## Step 3. Review and create
 
 1. Select **Review + create**. Azure checks the values and your permissions.
-   Fix any red messages; see [troubleshooting](Troubleshooting.md).
+   Fix any red messages; see [troubleshooting](09-Troubleshooting.md).
 2. **This step creates billable resources.** Service Bus Standard has a monthly
    base charge (about US$10 at retail list price when this was tested). Logic App
    runs, alerts and optional storage add small usage charges. Use the
@@ -70,7 +70,7 @@ menu. You can always return later through the resource group's
 
 | Output | Use it for |
 |---|---|
-| `collectorInstallCommand` | Ready-made installer command for each VM ([collector installation](InstallCollector.md#install-the-collector-on-a-pilot-windows-vm)). |
+| `collectorInstallCommand` | Ready-made installer command for each VM ([collector installation](04-InstallCollector.md#install-the-collector-on-a-pilot-windows-vm)). |
 | `serviceBusNamespace`, `queueName` | The values the VM collector needs. |
 | `outlookConnectionPortalUrl` | Step 6: authorize email. |
 | `logicAppPortalUrl` | Step 7: enable the workflow and view its runs. |
@@ -80,7 +80,7 @@ menu. You can always return later through the resource group's
 ## Step 5. Let VMs send to the queue
 
 Skip this if you entered VM or group IDs in the form. Otherwise, for each pilot
-VM (with its system-assigned identity enabled, [managed identity setup](InstallCollector.md#set-up-a-pilot-vms-managed-identity)):
+VM (with its system-assigned identity enabled, [managed identity setup](04-InstallCollector.md#set-up-a-pilot-vms-managed-identity)):
 
 1. Open the Service Bus namespace from the resource group, then
    **Entities > Queues > vm-disruptions**.
@@ -111,7 +111,7 @@ minute. **Run history** should show successful runs even when the queue is empty
 You can also test the alert email from the action group
 (`<prefix>-operations`) with its **Test** button.
 
-Continue with [collector installation](InstallCollector.md#install-the-collector-on-a-pilot-windows-vm) to
+Continue with [collector installation](04-InstallCollector.md#install-the-collector-on-a-pilot-windows-vm) to
 install the collector and send a safe test notification.
 
 ## Changing settings later
